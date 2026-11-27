@@ -4,6 +4,9 @@ import React from "react";
 import { FileText, Download } from "lucide-react";
 import { ChangeGradeLabel } from "../../year-data/components/ChangeGradeLabel";
 import type { ChangeGradeKey, GradeStringArrays, Step6Row } from "../types";
+import { allIdsOf } from "../lib/semester";
+import { useYearData } from "../../year-data/YearDataContext";
+import { CHANGE_OFFSETS } from "../../year-data/lib/cohortStore";
 
 type AdjustmentLog = Record<string, { beforeStr: string; afterStr: string; status: 'success' | 'failed'; reason?: string; source?: 'applicant' | 'arbitrary' }[]>;
 
@@ -28,6 +31,32 @@ export function AnalysisStep({
   timeSlots,
   adjustmentLog,
 }: AnalysisStepProps) {
+  // 반별 보기 — 한 번에 수백 명을 그리면 느려서, 이 화면에 들어오면 먼저 1반(가장 앞 반)만 보여 준다.
+  // 학번은 5자리(학년 1 + 반 2 + 번호 2)라 뒤에서 4~3번째 두 자리가 반이다(타임 배정이 쓰는 id.slice(0, -2) 반 키와 같은 규칙).
+  const classOf = (id: string) => String(id).trim().slice(-4, -2);
+  const classes = React.useMemo(
+    () => [...new Set(step6Data.map((r) => classOf(r.id)).filter(Boolean))].sort((a, b) => Number(a) - Number(b)),
+    [step6Data],
+  );
+  // "" = 아직 고르지 않음(→ 첫 반), "all" = 전체. 고른 반이 이 학년에 없으면(학년을 바꾼 경우) 첫 반으로 돌아간다.
+  const [pickedClass, setPickedClass] = React.useState("");
+  const activeClass = pickedClass === "all" ? "all" : classes.includes(pickedClass) ? pickedClass : (classes[0] ?? "all");
+  // 학번·이름 검색 — 적으면 반 보기와 상관없이 이 학년 전체에서 찾는다. 학번은 몇 학년 때 학번을 적어도 된다(명단의 같은 학생 학번 전부와 비교).
+  const { roster, workYear } = useYearData();
+  const idsOfRow = React.useMemo(() => {
+    const cohortRoster = roster.filter((r) => r.cohort === workYear - CHANGE_OFFSETS[changeActiveGrade]);
+    return new Map(step6Data.map((r) => [r.id, allIdsOf(String(r.id).trim(), cohortRoster)] as const));
+  }, [step6Data, roster, workYear, changeActiveGrade]);
+  const [query, setQuery] = React.useState("");
+  const q = query.replace(/\s+/g, "");
+  const searching = q !== "";
+  const classRows = searching
+    ? step6Data.filter((r) => r.name.replace(/\s+/g, "").includes(q) || (idsOfRow.get(r.id) ?? [r.id]).some((id) => id.includes(q)))
+    : activeClass === "all" ? step6Data : step6Data.filter((r) => classOf(r.id) === activeClass);
+  const visibleRows = showOnlyApplicants
+    ? classRows.filter((row) => adjustmentLog[row.id]?.some((l) => l.status === "success" && l.source === "applicant"))
+    : classRows;
+
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* BasicStep.tsx와 같은 이유로 flex-wrap·break-keep을 둡니다 — 자세한 설명은 그쪽 주석 참고. */}
@@ -96,6 +125,54 @@ export function AnalysisStep({
         </div>
       ) : (
         <div className="bg-white/70 border border-stone-200 rounded-2xl overflow-hidden">
+          <div className="flex items-center gap-2 flex-wrap px-4 py-2.5 border-b border-stone-200 bg-stone-50 text-sm">
+            <span className="font-semibold text-stone-700">반 보기</span>
+            {classes.map((c) => (
+              <button
+                key={c}
+                onClick={() => { setPickedClass(c); setQuery(""); }}
+                className={`px-3 py-1 rounded-lg border font-medium transition-colors whitespace-nowrap ${!searching && activeClass === c
+                    ? "bg-amber-500 border-amber-500 text-stone-900 shadow-sm"
+                    : "bg-white border-stone-300 text-stone-700 hover:bg-amber-50"
+                  }`}
+              >
+                {Number(c)}반
+              </button>
+            ))}
+            <button
+              onClick={() => { setPickedClass("all"); setQuery(""); }}
+              className={`px-3 py-1 rounded-lg border font-medium transition-colors whitespace-nowrap ${!searching && activeClass === "all"
+                  ? "bg-amber-500 border-amber-500 text-stone-900 shadow-sm"
+                  : "bg-white border-stone-300 text-stone-700 hover:bg-amber-50"
+                }`}
+              title="전체 학생을 한꺼번에 그립니다(학생이 많으면 느릴 수 있습니다)"
+            >
+              전체
+            </button>
+            <div className="relative ml-2">
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="학번·이름 검색"
+                aria-label="학번 또는 이름으로 학생 찾기"
+                className="w-44 px-3 py-1 rounded-lg border border-stone-300 bg-white text-stone-800 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-400"
+              />
+              {searching && (
+                <button
+                  onClick={() => setQuery("")}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 px-1 text-stone-500 hover:text-stone-800"
+                  title="검색 지우기"
+                  aria-label="검색 지우기"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            <span className="ml-auto text-xs text-stone-500">
+              {searching ? `'${query.trim()}' 검색 결과 ${visibleRows.length}명 (이 학년 전체에서 찾음)` : `${visibleRows.length}명 표시 중`} · 이 학년 전체 {step6Data.length}명 (엑셀 다운로드는 전체)
+            </span>
+          </div>
           <div className="overflow-auto max-h-[650px] relative">
             <table className="w-full text-sm text-left text-stone-600 border-collapse">
               <thead className="text-xs text-stone-600 uppercase bg-white border-b border-stone-200">
@@ -117,7 +194,7 @@ export function AnalysisStep({
                 </tr>
               </thead>
               <tbody>
-                {(showOnlyApplicants ? step6Data.filter(row => adjustmentLog[row.id]?.some(l => l.status === 'success' && l.source === 'applicant')) : step6Data).map((row, idx) => {
+                {visibleRows.map((row, idx) => {
                   const hasChanges = adjustmentLog[row.id] && adjustmentLog[row.id].some(l => l.status === 'success' && l.source === 'applicant');
                   const highlightClass = hasChanges ? "bg-amber-500/10 text-amber-700" : "bg-white text-stone-900";
                   const nameHighlightClass = hasChanges ? "bg-amber-500/10 text-amber-700" : "bg-white text-stone-900";
