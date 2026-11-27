@@ -4,13 +4,15 @@
 // 이 값으로 예비 1학년/1학년/2학년이 어느 입학년도 학생인지 정해지고, 해가 바뀌면 이 값만 올립니다.
 
 import { useYearData } from "../YearDataContext";
+import { useWorkYearChange } from "../useWorkYearChange";
 import { parseRoundKey, storedRounds } from "../lib/cohortStore";
 
 // 학년 탭 이름 계산은 lib/gradeLabels 한 곳에 두고, 기존 import 경로(여기서)도 그대로 쓸 수 있게 다시 내보낸다
 export { cohortLabels } from "../lib/gradeLabels";
 
 export function WorkYearSetting() {
-  const { workYear, setWorkYear, demandResults, cohortStore } = useYearData();
+  const { workYear, demandResults, cohortStore } = useYearData();
+  const { change: changeWorkYear } = useWorkYearChange();
 
   // 보관된 수강신청 회차: 각 탭 데이터·수요조사 결과가 하나라도 있는 (입학년도, 신청 학년). 회차의 작업 학년도 = 입학년도 + 신청 학년 − 1
   const roundKeys = storedRounds(cohortStore);
@@ -41,7 +43,7 @@ export function WorkYearSetting() {
             <button
               key={r.key}
               disabled={inView || !viewable}
-              onClick={() => setWorkYear(r.year)}
+              onClick={() => changeWorkYear(r.year)}
               title={inView ? "지금 이 탭들에서 보이는 자료입니다" : viewable ? `작업 학년도를 ${r.year}로 바꿔 이 자료가 보이게 합니다` : "화면에서 볼 수 없는 회차입니다"}
               className={`px-3 py-1 rounded-lg border ${inView ? "bg-emerald-50 border-emerald-200 text-emerald-800 cursor-default" : "bg-white border-stone-300 hover:bg-amber-50 disabled:opacity-50 disabled:hover:bg-white"}`}
             >

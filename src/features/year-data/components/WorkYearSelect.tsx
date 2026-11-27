@@ -3,17 +3,17 @@
 // 작업 학년도 선택 — 각 탭 오른쪽 위 「사용법」 옆의 목록. 작업 학년도는 모든 탭이 같이 쓰므로 어느 탭에서든 바꿀 수 있다.
 // 해마다 한 해씩 올리는 값이라 목록으로 고르게 한다(2025~2035, 이 범위 밖의 값이 이미 들어 있으면 그 값도 보여 준다).
 
-import { useYearData } from "../YearDataContext";
+import { useWorkYearChange } from "../useWorkYearChange";
 
 const FIRST_YEAR = 2025;
 const LAST_YEAR = 2035;
 
 export function WorkYearSelect() {
-  const { workYear, setWorkYear } = useYearData();
+  const { shownYear, pending, change } = useWorkYearChange();
   const years: number[] = [];
   for (let y = FIRST_YEAR; y <= LAST_YEAR; y++) years.push(y);
-  if (!years.includes(workYear)) {
-    years.push(workYear);
+  if (!years.includes(shownYear)) {
+    years.push(shownYear);
     years.sort((a, b) => a - b);
   }
 
@@ -24,8 +24,8 @@ export function WorkYearSelect() {
     >
       작업 학년도
       <select
-        value={workYear}
-        onChange={(e) => setWorkYear(Number(e.target.value))}
+        value={shownYear}
+        onChange={(e) => change(Number(e.target.value))}
         className="px-2 py-1 border border-amber-300 rounded-lg bg-white text-amber-900 font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400"
       >
         {years.map((y) => (
@@ -34,6 +34,7 @@ export function WorkYearSelect() {
           </option>
         ))}
       </select>
+      {pending && <span className="text-xs font-normal text-amber-700">불러오는 중…</span>}
     </label>
   );
 }
