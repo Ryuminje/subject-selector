@@ -97,7 +97,8 @@ export function TimeAllocationTab() {
       base: w.getBaseBackup?.() || {},
     };
 
-    const jsonString = JSON.stringify(fullBackup, null, 2);
+    // 들여쓰기 없이 한 줄로 저장해 파일 크기를 줄입니다(불러오기는 둘 다 읽음)
+    const jsonString = JSON.stringify(fullBackup);
     const suggestedName = "2026학년도 타임(구획) 배정.json";
 
     // 저장 위치를 직접 고르게 showSaveFilePicker를 먼저 시도합니다. 이게 실패하는
