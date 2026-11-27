@@ -27,6 +27,21 @@ export function allIdsOf(id: string, roster: RosterStudent[]): string[] {
   return [...new Set([id, ...ids].filter((x): x is string => !!x))];
 }
 
+/**
+ * 신청 표에 적은 학번 → 학생 데이터(파일)에 적힌 학번. 같은 학생이면 몇 학년 때 학번을 적어도 같은 학생으로 본다.
+ * 파일에 그 학번이 그대로 있으면 그대로, 없으면 명단(보고 있는 입학년도 학생만)에서 같은 학생의 다른 학번 중 파일에 있는 것.
+ * 못 찾으면 적은 값 그대로(앞뒤 공백만 뗀다). 신청 계산·확정·내보내기는 전부 파일의 학번으로 학생을 찾으므로 입력 때 여기서 맞춰 둔다.
+ */
+export function makeFileIdResolver(students: { id: string }[], roster: RosterStudent[], cohort: number): (id: string) => string {
+  const fileIds = new Set(students.map((s) => String(s.id)));
+  const cohortRoster = roster.filter((r) => r.cohort === cohort);
+  return (id) => {
+    const t = String(id ?? "").trim();
+    if (!t || fileIds.has(t)) return t;
+    return allIdsOf(t, cohortRoster).find((x) => fileIds.has(x)) ?? t;
+  };
+}
+
 /** 이전 수강과목 맵의 학생 수 — 같은 학생이 진급 전후 학번으로 두 번 들어 있어도 한 명으로 센다 */
 export function countHistoryStudents(map: Record<string, unknown>, roster: RosterStudent[]): number {
   const seen = new Set<string>();

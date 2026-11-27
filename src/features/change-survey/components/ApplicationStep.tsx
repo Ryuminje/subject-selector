@@ -8,6 +8,9 @@ import type { StudentTimeData } from "../../../types";
 import { ElectiveChangeTable } from "./ElectiveChangeTable";
 import { LockedSubjectsCard } from "./LockedSubjectsCard";
 import { changeSubjectOptionsOf } from "../lib/subjectMatch";
+import { makeFileIdResolver } from "../lib/semester";
+import { useYearData } from "../../year-data/YearDataContext";
+import { CHANGE_OFFSETS } from "../../year-data/lib/cohortStore";
 
 type AdjustmentLog = Record<string, { beforeStr: string; afterStr: string; status: 'success' | 'failed'; reason?: string; source?: 'applicant' | 'arbitrary'; pinned?: boolean; chain?: 3; warning?: string }[]>;
 
@@ -60,6 +63,27 @@ export function ApplicationStep({
   onUndoConfirm,
 }: ApplicationStepProps) {
   const subjectOptions = changeSubjectOptionsOf(parsedSampleData[changeActiveGrade] || [], timetableData[changeActiveGrade] || {});
+  // 학번 → 그 학생이 지금 듣는 과목(가나다순). 확정한 변경이 있으면 확정 결과가 기준이다(useElectiveChanges가 계산의 출발점으로 삼는 것과 같다).
+  // 변경전 칸에서 그 학생이 듣는 과목만 보여 주는 데 쓴다.
+  const ownSubjects = React.useMemo(() => {
+    const confirmed = confirmedBaseSchedules[changeActiveGrade] || {};
+    const map = new Map<string, string[]>();
+    (parsedSampleData[changeActiveGrade] || []).forEach((s) => {
+      const id = String(s.id);
+      const slots = confirmed[id] ?? s.timeSlotMap;
+      map.set(id, [...new Set(Object.values(slots).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko")));
+    });
+    return map;
+  }, [parsedSampleData, confirmedBaseSchedules, changeActiveGrade]);
+  // 같은 학생이면 몇 학년 때 학번을 적어도 파일의 학번으로 맞춘다(기초자료 명단의 학년별 학번 사용)
+  const { roster, workYear } = useYearData();
+  const resolveStudentId = React.useMemo(
+    () => makeFileIdResolver(parsedSampleData[changeActiveGrade] || [], roster, workYear - CHANGE_OFFSETS[changeActiveGrade]),
+    [parsedSampleData, roster, workYear, changeActiveGrade],
+  );
+  const nameOfStudent = (fileId: string) => (parsedSampleData[changeActiveGrade] || []).find((s) => String(s.id) === fileId)?.name || undefined;
+  /** 명단에서 학번을 못 찾으면 null(→ 전체 과목을 보여 준다) */
+  const subjectsOfStudent = (studentId: string) => ownSubjects.get(resolveStudentId(studentId)) ?? null;
   const confirmedCount = Object.keys(confirmedBaseSchedules[changeActiveGrade] || {}).length;
   const hasPending = (electiveChanges[changeActiveGrade] || []).length > 0 || (electiveChangesArbitrary[changeActiveGrade] || []).length > 0;
 
@@ -115,6 +139,9 @@ export function ApplicationStep({
           <ElectiveChangeTable
             subjectOptions={subjectOptions}
             lockedSubjects={lockedSubjects[changeActiveGrade] || []}
+            subjectsOfStudent={subjectsOfStudent}
+            resolveStudentId={resolveStudentId}
+            nameOfStudent={nameOfStudent}
             title="변경 신청 입력(신청자)"
             titleColorClass="text-stone-800"
             changeActiveGrade={changeActiveGrade}
@@ -127,6 +154,9 @@ export function ApplicationStep({
           <ElectiveChangeTable
             subjectOptions={subjectOptions}
             lockedSubjects={lockedSubjects[changeActiveGrade] || []}
+            subjectsOfStudent={subjectsOfStudent}
+            resolveStudentId={resolveStudentId}
+            nameOfStudent={nameOfStudent}
             title="인원 균등 분배를 위한 임의 변경"
             titleColorClass="text-emerald-700"
             changeActiveGrade={changeActiveGrade}

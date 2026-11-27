@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useId } from "react";
+import React from "react";
 import { Plus, Trash2, Lock } from "lucide-react";
+import { SubjectCombobox } from "./SubjectCombobox";
 import type { ChangeGradeKey, ElectiveChange, GradeStringArrays, TimetableData } from "../types";
 import { findSlotsWithSubject, isKnownSubject, sameSubject } from "../lib/subjectMatch";
 
@@ -11,6 +12,18 @@ interface ElectiveChangeTableProps {
   subjectOptions: string[];
   /** 교체 불가 과목 — 입력은 허용하되 칸을 표시하고, 계산에서는 실패로 처리된다 */
   lockedSubjects?: string[];
+  /**
+   * 학번 → 그 학생이 지금 듣는 과목. 주면 변경전 칸의 목록에 그 학생이 듣는 과목만 보인다.
+   * 학번이 비었거나 명단에 없어 null 이면 전체 과목(subjectOptions)을 보여 준다.
+   */
+  subjectsOfStudent?: (studentId: string) => string[] | null;
+  /**
+   * 적은 학번 → 학생 데이터(파일)에 적힌 학번. 학번 칸에서 초점이 빠질 때 이 값으로 바꿔 넣는다 —
+   * 같은 학생이면 몇 학년 때 학번을 적어도 되게 하려는 것(신청 계산·확정·내보내기는 파일의 학번으로 학생을 찾는다).
+   */
+  resolveStudentId?: (studentId: string) => string;
+  /** 파일의 학번 → 그 학생 이름. 학번 칸을 벗어날 때 이름 칸이 비어 있으면 이 이름으로 채운다. */
+  nameOfStudent?: (studentId: string) => string | undefined;
   titleColorClass: string;
   changeActiveGrade: ChangeGradeKey;
   data: Record<string, ElectiveChange[]>;
@@ -27,6 +40,9 @@ export function ElectiveChangeTable({
   title,
   subjectOptions,
   lockedSubjects = [],
+  subjectsOfStudent,
+  resolveStudentId,
+  nameOfStudent,
   titleColorClass,
   changeActiveGrade,
   data,
@@ -40,8 +56,6 @@ export function ElectiveChangeTable({
   const gradeTimeSlots = timeSlots?.[changeActiveGrade] ?? [];
   const gradeCols = classCols?.[changeActiveGrade] ?? [];
   const colCount = enablePinning ? 8 : 7;
-  // 신청자/임의 변경 표가 한 화면에 같이 뜨므로 datalist id가 겹치지 않게 합니다.
-  const listId = useId();
   const isLockedSubject = (value: string) => !!value && lockedSubjects.some((l) => sameSubject(l, value));
   const subjectInputClass = (value: string) =>
     `w-full border rounded px-2 py-1.5 focus:outline-none focus:ring-1 text-center text-sm ${isLockedSubject(value)
@@ -57,11 +71,6 @@ export function ElectiveChangeTable({
 
   return (
     <div className="bg-stone-100 border border-stone-200 rounded-2xl overflow-hidden shadow-inner">
-      <datalist id={listId}>
-        {subjectOptions.map((s) => (
-          <option key={s} value={s} />
-        ))}
-      </datalist>
       <div className="p-4 bg-stone-200 border-b border-stone-300">
         <h3 className={`font-semibold ${titleColorClass}`}>{title}</h3>
       </div>
@@ -139,6 +148,8 @@ export function ElectiveChangeTable({
                   const currentIndex = globalIndex++;
                   const isFirstInGroup = itemIdx === 0;
                   const rowSpan = group.items.length;
+                  // 이 학번 학생이 듣는 과목(변경전 칸의 목록). 학번이 비었거나 명단에 없으면 null → 전체 과목
+                  const ownSubjects = subjectsOfStudent?.(item.studentId || "") ?? null;
 
                   const updateItem = (field: string, value: string) => {
                     setData(prev => {
@@ -170,6 +181,31 @@ export function ElectiveChangeTable({
                     });
                   };
 
+                  // 학번 칸에서 나올 때: 다른 학년 때 학번을 적었으면 파일의 학번으로 바꿔 넣고(같은 학생 행 전부),
+                  // 이름 칸이 비어 있으면 그 학생 이름을 채운다(이미 적은 이름은 건드리지 않는다)
+                  const handleIdBlur = () => {
+                    const real = resolveStudentId?.(item.studentId || "") || item.studentId;
+                    const foundName = real ? nameOfStudent?.(real) : undefined;
+                    const idChanged = !!real && real !== item.studentId;
+                    const nameFill = !!foundName && !(item.studentName || "").trim();
+                    if (idChanged || nameFill) {
+                      setData(prev => {
+                        const newData = [...prev[changeActiveGrade]];
+                        group.items.forEach((gItem) => {
+                          const idx = newData.findIndex(x => x.id === gItem.id);
+                          if (idx === -1) return;
+                          newData[idx] = {
+                            ...newData[idx],
+                            ...(idChanged ? { studentId: real } : {}),
+                            ...(foundName && !(newData[idx].studentName || "").trim() ? { studentName: foundName } : {}),
+                          };
+                        });
+                        return { ...prev, [changeActiveGrade]: newData };
+                      });
+                    }
+                    handleBlur();
+                  };
+
                   return (
                     <tr key={item.id} className="border-b border-stone-200 hover:bg-stone-50 transition-colors">
                       <td className="px-3 py-2 text-center border-r border-stone-300 text-stone-600">{currentIndex + 1}</td>
@@ -190,7 +226,7 @@ export function ElectiveChangeTable({
                                   return { ...prev, [changeActiveGrade]: newData };
                                 });
                               }}
-                              onBlur={handleBlur}
+                              onBlur={handleIdBlur}
                               className="w-full bg-white/70 border border-stone-300 rounded px-2 py-1.5 text-stone-800 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-500 text-center text-sm"
                               placeholder="학번"
                             />
@@ -218,11 +254,15 @@ export function ElectiveChangeTable({
                         </>
                       )}
                       <td className="px-2 py-2 border-r border-stone-300">
-                        <input
-                          type="text"
-                          list={listId}
+                        <SubjectCombobox
+                          options={ownSubjects ?? subjectOptions}
+                          hint={ownSubjects
+                            ? `${item.studentName || item.studentId} 학생이 듣는 과목 ${ownSubjects.length}개`
+                            : item.studentId.trim()
+                              ? "이 학번의 수강 과목을 찾지 못해 전체 과목을 보여 줍니다"
+                              : "학번을 먼저 입력하면 그 학생이 듣는 과목만 보입니다(지금은 전체)"}
                           value={item.beforeSubject}
-                          onChange={e => updateItem("beforeSubject", e.target.value)}
+                          onChange={(v) => updateItem("beforeSubject", v)}
                           onBlur={handleBlur}
                           className={subjectInputClass(item.beforeSubject)}
                           title={subjectTitle(item.beforeSubject || "")}
@@ -230,11 +270,10 @@ export function ElectiveChangeTable({
                       </td>
                       <td className="px-2 py-2 text-center text-stone-500 border-r border-stone-300">→</td>
                       <td className="px-2 py-2 border-r border-stone-300">
-                        <input
-                          type="text"
+                        <SubjectCombobox
+                          options={subjectOptions}
                           value={item.afterSubject}
-                          onChange={e => {
-                            const val = e.target.value;
+                          onChange={val => {
                             setData(prev => {
                               const newData = [...prev[changeActiveGrade]];
                               const index = newData.findIndex(x => x.id === item.id);
@@ -244,7 +283,6 @@ export function ElectiveChangeTable({
                             });
                           }}
                           onBlur={handleBlur}
-                          list={listId}
                           className={subjectInputClass(item.afterSubject)}
                           title={subjectTitle(item.afterSubject || "")}
                         />
