@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import { Settings, Download, Plus, Trash2, Eraser } from "lucide-react";
+import { Settings, Download, Plus, Trash2, Eraser, ArrowLeftRight } from "lucide-react";
+import { SubjectCombobox } from "./SubjectCombobox";
 import { ChangeGradeLabel } from "../../year-data/components/ChangeGradeLabel";
 import type { ChangeGradeKey, TimetableData, GradeStringArrays } from "../types";
 import { isKnownSubject } from "../lib/subjectMatch";
@@ -18,6 +19,8 @@ interface TimetableStepProps {
   removeTimeSlot: (idx: number) => void;
   /** 칸 내용만 비움 — row/col 없으면 전체. */
   clearTimetable: (target?: { row?: string; col?: string }) => void;
+  /** 두 반(열)의 칸 내용을 서로 맞바꿈 — 반 이름은 그대로 */
+  swapColumns: (a: string, b: string) => void;
   classCols: GradeStringArrays;
   timeSlots: GradeStringArrays;
   timetableData: TimetableData;
@@ -35,12 +38,16 @@ export function TimetableStep({
   removeClassCol,
   removeTimeSlot,
   clearTimetable,
+  swapColumns,
   classCols,
   timeSlots,
   timetableData,
   updateTimetableCell,
   handleTimetablePaste,
 }: TimetableStepProps) {
+  // 맞바꿀 열을 고르는 중이면 먼저 고른 열 이름(학년을 바꾸거나 그 열이 없어지면 해제)
+  const [pickedCol, setPickedCol] = React.useState<string | null>(null);
+  const swapFrom = pickedCol && classCols[changeActiveGrade].includes(pickedCol) ? pickedCol : null;
   const unknownCount = timeSlots[changeActiveGrade].reduce(
     (n, row) =>
       n +
@@ -90,6 +97,14 @@ export function TimetableStep({
         <div className="p-4 border-b border-stone-200 bg-stone-100 flex justify-between items-center">
           <div className="text-sm text-stone-600">
             엑셀에서 복사한 데이터를 칸에 클릭 후 붙여넣기(Ctrl+V) 하시면 한 번에 자동으로 채워집니다.
+            {swapFrom ? (
+              <span className="block mt-1 font-semibold text-amber-700">
+                {swapFrom} 열을 선택했습니다. 맞바꿀 다른 열 머리의 ⇄ 버튼을 누르세요.{" "}
+                <button onClick={() => setPickedCol(null)} className="underline underline-offset-2 hover:text-amber-900">취소</button>
+              </span>
+            ) : (
+              <span className="block mt-1 text-stone-500">두 열의 내용을 맞바꾸려면 열 머리에 마우스를 올려 ⇄ 버튼을 누르고, 바꿀 다른 열의 ⇄ 버튼을 누르세요.</span>
+            )}
             {unknownCount > 0 && (
               <span className="block mt-1 font-semibold text-rose-600">
                 학생 데이터에 없는 과목명 {unknownCount}칸(빨간색) — 명단·자동 변경에서 이 칸은 어떤 학생과도 연결되지 않습니다.
@@ -130,7 +145,7 @@ export function TimetableStep({
               <tr>
                 <th className="px-4 py-3 border-r border-stone-300 w-24 text-center">타임</th>
                 {classCols[changeActiveGrade].map((col, cIdx) => (
-                  <th key={cIdx} className="px-4 py-3 border-r border-stone-300 min-w-[100px] text-center relative group">
+                  <th key={cIdx} className={`px-4 py-3 border-r border-stone-300 min-w-[120px] text-center relative group ${swapFrom === col ? "bg-amber-200 ring-2 ring-inset ring-amber-500" : ""}`}>
                     {col}
                     <button
                       onClick={() => confirmClear(`${col} 열 내용을 지울까요?`, { col })}
@@ -138,6 +153,20 @@ export function TimetableStep({
                       title="열 내용 지우기"
                     >
                       <Eraser className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (!swapFrom) setPickedCol(col);
+                        else if (swapFrom === col) setPickedCol(null);
+                        else {
+                          swapColumns(swapFrom, col);
+                          setPickedCol(null);
+                        }
+                      }}
+                      className={`absolute top-1/2 -translate-y-1/2 left-[26px] transition-opacity hover:text-amber-700 ${swapFrom ? "opacity-100 text-amber-700" : "text-stone-500 opacity-0 group-hover:opacity-100"}`}
+                      title={swapFrom ? (swapFrom === col ? "선택 취소" : `${swapFrom} 열과 ${col} 열의 내용을 맞바꿉니다`) : `${col} 열을 다른 열과 맞바꾸기(먼저 이 열을 선택)`}
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={() => removeClassCol(cIdx)}
@@ -176,15 +205,14 @@ export function TimetableStep({
                     return (
                     <td key={`${rIdx}-${cIdx}`} className="p-0 border-r border-stone-200 relative">
                       <div className="flex flex-col h-full min-h-[64px]">
-                        <input
-                          type="text"
-                          list="change-subject-options"
+                        <SubjectCombobox
+                          options={subjectOptions}
                           className={`w-full flex-1 px-2 text-center text-sm font-medium focus:outline-none focus:ring-1 border-b border-stone-200 ${unknown
                               ? "bg-rose-50 text-rose-700 focus:ring-rose-500/50"
                               : "bg-transparent text-stone-900 focus:bg-amber-50 focus:ring-amber-500/50"
                             }`}
                           value={subject}
-                          onChange={(e) => updateTimetableCell(row, col, "subject", e.target.value)}
+                          onChange={(v) => updateTimetableCell(row, col, "subject", v)}
                           onPaste={(e) => handleTimetablePaste(e, rIdx, cIdx, "subject")}
                           placeholder="과목명"
                           title={unknown ? `'${subject}'은(는) 학생 데이터에 없는 과목명입니다` : undefined}
@@ -205,11 +233,6 @@ export function TimetableStep({
               ))}
             </tbody>
           </table>
-          <datalist id="change-subject-options">
-            {subjectOptions.map((s) => (
-              <option key={s} value={s} />
-            ))}
-          </datalist>
         </div>
       </div>
     </div>

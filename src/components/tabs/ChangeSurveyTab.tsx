@@ -58,6 +58,7 @@ export function ChangeSurveyTab() {
     removeClassCol,
     updateTimetableCell,
     clearTimetable,
+    swapColumns,
   } = useTimetableData(changeActiveGrade, semester);
 
   const {
@@ -493,6 +494,7 @@ export function ChangeSurveyTab() {
                       removeClassCol={removeClassCol}
                       removeTimeSlot={removeTimeSlot}
                       clearTimetable={clearTimetable}
+                      swapColumns={swapColumns}
                       classCols={classCols}
                       timeSlots={timeSlots}
                       timetableData={timetableData}

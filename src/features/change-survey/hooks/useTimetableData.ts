@@ -146,8 +146,26 @@ export function useTimetableData(changeActiveGrade: ChangeGradeKey, semester: Ch
     });
   };
 
+  // 두 반(열)의 칸 내용(과목명·교사명)을 서로 맞바꿉니다. 반 이름(2-3 등)은 그대로입니다.
+  const swapColumns = (a: string, b: string) => {
+    if (a === b) return;
+    setTimetableData(prev => {
+      const grade = { ...prev[changeActiveGrade] };
+      Object.keys(grade).forEach(r => {
+        const row = { ...grade[r] };
+        const ca = row[a];
+        const cb = row[b];
+        if (cb !== undefined) row[a] = cb; else delete row[a];
+        if (ca !== undefined) row[b] = ca; else delete row[b];
+        grade[r] = row;
+      });
+      return { ...prev, [changeActiveGrade]: grade };
+    });
+  };
+
   return {
     clearTimetable,
+    swapColumns,
     timeSlots,
     setTimeSlots,
     classCols,
