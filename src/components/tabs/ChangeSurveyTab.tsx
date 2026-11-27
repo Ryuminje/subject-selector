@@ -119,7 +119,12 @@ export function ChangeSurveyTab() {
     const grades = (["grade2", "grade3"] as ChangeGradeKey[]).filter((g) => (parsedSampleData[g] || []).length > 0);
     if (grades.length === 0) return;
     const summary = grades.map((g) => `${g === "grade2" ? "2학년" : "3학년"} ${parsedSampleData[g].length}명`).join(", ");
-    if (!window.confirm(`1학기 변경 후 수강과목(${summary})을 2학기 변경의 "이전 수강과목"으로 넘깁니다.\n2학기에 이미 올려 둔 같은 항목이 있으면 바뀝니다. 계속할까요?`)) return;
+    // 3학년 자리의 이전 수강과목은 "2학년 때 이수 + 3학년 1학기 이수"다. 3학년 1학기 쪽은 아래에서 변경 후 결과로 만들고,
+    // 2학년 때 이수 과목은 1학기 화면에 올려 둔 것을 2학기로도 복사한다(2학기에 따로 올리지 않아도 되게).
+    const g2Hist = grades.includes("grade3") ? readGrade("s1", "grade2HistoryData", "grade3", {} as Record<string, string[]>) : {};
+    const g2HistCount = Object.keys(g2Hist).length;
+    const g2Note = g2HistCount > 0 ? `\n3학년은 1학기에 올려 둔 2학년 수강과목(${g2HistCount}명)도 함께 넘깁니다.` : "";
+    if (!window.confirm(`1학기 변경 후 수강과목(${summary})을 2학기 변경의 "이전 수강과목"으로 넘깁니다.${g2Note}\n2학기에 이미 올려 둔 같은 항목이 있으면 바뀝니다. 계속할까요?`)) return;
     const label = "1학기 변경 결과에서 넘어옴";
     grades.forEach((g) => {
       // 학번이 입학년도를 넘어 겹칠 수 있어, 이 자리 학생들의 입학년도 명단으로만 같은 학생의 다른 학번을 찾는다
@@ -130,7 +135,14 @@ export function ChangeSurveyTab() {
       patchGrade("s2", "extraUploads", g, { grade2Optional: false, grade3Sem1: false }, (cur) => ({ ...cur, [flag]: true }));
       patchGrade("s2", "changeUploadNames", g, { timetable: null, grade2Optional: null, grade3Sem1: null } as Record<string, string | null>, (cur) => ({ ...cur, [flag]: label }));
     });
-    window.alert(`2학기 "이전 수강과목"으로 넘겼습니다(${summary}). 2학기 변경 화면의 1단계에서 확인할 수 있습니다.`);
+    if (g2HistCount > 0) {
+      // 3학년 자리의 "2학년 수강과목" — 1학기 값을 그대로 2학기에도 둔다(올린 파일 이름은 1학기 것을 이어 쓴다)
+      const g2Name = readGrade<Record<string, string | null>>("s1", "changeUploadNames", "grade3", {}).grade2Optional;
+      patchGrade("s2", "grade2HistoryData", "grade3", {} as Record<string, string[]>, () => g2Hist);
+      patchGrade("s2", "extraUploads", "grade3", { grade2Optional: false, grade3Sem1: false }, (cur) => ({ ...cur, grade2Optional: true }));
+      patchGrade("s2", "changeUploadNames", "grade3", { timetable: null, grade2Optional: null, grade3Sem1: null } as Record<string, string | null>, (cur) => ({ ...cur, grade2Optional: g2Name ? `${g2Name} (1학기에서 넘어옴)` : "1학기에서 넘어옴" }));
+    }
+    window.alert(`2학기 "이전 수강과목"으로 넘겼습니다(${summary}${g2HistCount > 0 ? `, 3학년 자리 2학년 수강과목 ${g2HistCount}명 포함` : ""}). 2학기 변경 화면의 1단계에서 확인할 수 있습니다.`);
   };
 
   // 지금 보는 학기의 "변경 후" 결과(5단계 변경 후 타임별 학생 명단과 같은 값)를 수강신청 회차별로 저장해 둔다.

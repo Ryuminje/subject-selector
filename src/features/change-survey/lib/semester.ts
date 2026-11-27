@@ -42,6 +42,17 @@ export function makeFileIdResolver(students: { id: string }[], roster: RosterStu
   };
 }
 
+/**
+ * 이전 수강과목 맵(학번 → 과목들)에서 한 학생의 기록을 찾는다. 진급으로 학번이 바뀐 학생(예: 2학년 때 올린 기록은 2학년 학번 키,
+ * 지금 학생 데이터는 3학년 학번)은 명단의 다른 학번으로도 찾는다. cohortRoster = 그 학생들의 입학년도 명단만(학번이 입학년도를 넘어 겹칠 수 있음).
+ */
+export function lookupHistoryById(map: Record<string, string[]>, id: string, cohortRoster: RosterStudent[]): string[] {
+  for (const k of [String(id), ...allIdsOf(String(id).trim(), cohortRoster)]) {
+    if (map[k]) return map[k];
+  }
+  return [];
+}
+
 /** 이전 수강과목 맵의 학생 수 — 같은 학생이 진급 전후 학번으로 두 번 들어 있어도 한 명으로 센다 */
 export function countHistoryStudents(map: Record<string, unknown>, roster: RosterStudent[]): number {
   const seen = new Set<string>();

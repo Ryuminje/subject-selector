@@ -1,5 +1,8 @@
 import { useMemo } from "react";
 import { normalizeSubjectName } from "./useChangeCurriculum";
+import { lookupHistoryById } from "../lib/semester";
+import { useYearData } from "../../year-data/YearDataContext";
+import { CHANGE_OFFSETS } from "../../year-data/lib/cohortStore";
 import type { ChangeActiveTab, ChangeGradeKey, GradeStringArrays, Step6Row } from "../types";
 import type { GradeKey, HierarchyRule, StudentTimeData, SubjectCategory } from "../../../types";
 
@@ -22,6 +25,9 @@ export function useStep6Data(
   timeSlots: GradeStringArrays,
   getChangeSubjectCategory: (subjName: string, targetGrade: GradeKey) => SubjectCategory,
 ): Step6Row[] {
+  // 이전 수강과목은 올린 때의 학번(예: 2학년 때 올린 기록은 2학년 학번)으로 저장돼 있고 지금 학생 학번(3학년)과 다를 수 있어,
+  // 명단의 다른 학번으로도 찾는다(신청 계산 useElectiveChanges 와 같은 규칙).
+  const { roster, workYear } = useYearData();
   return useMemo(() => {
     if (changeActiveTab !== "analysis") return [];
 
@@ -29,17 +35,16 @@ export function useStep6Data(
     if (!students || students.length === 0) return [];
 
     const currentRules = changeHierarchyRules[changeActiveGrade] || [];
+    // 학번이 입학년도를 넘어 겹칠 수 있어, 이 학년 자리 학생들의 입학년도 명단으로만 찾는다
+    const cohortRoster = roster.filter((r) => r.cohort === workYear - CHANGE_OFFSETS[changeActiveGrade]);
 
     const processed = students.map((student) => {
       let completedBefore: string[] = [];
       if (changeActiveGrade === "grade2") {
-        const dataMap = grade2HistoryData.grade2 || {};
-        completedBefore = dataMap[String(student.id).trim()] || dataMap[student.id] || [];
+        completedBefore = lookupHistoryById(grade2HistoryData.grade2 || {}, student.id, cohortRoster);
       } else {
-        const g2Map = grade2HistoryData.grade3 || {};
-        const g3Map = grade3Sem1HistoryData.grade3 || {};
-        const g2History = g2Map[String(student.id).trim()] || g2Map[student.id] || [];
-        const g3Sem1History = g3Map[String(student.id).trim()] || g3Map[student.id] || [];
+        const g2History = lookupHistoryById(grade2HistoryData.grade3 || {}, student.id, cohortRoster);
+        const g3Sem1History = lookupHistoryById(grade3Sem1HistoryData.grade3 || {}, student.id, cohortRoster);
         completedBefore = [...g2History, ...g3Sem1History];
       }
 
@@ -177,5 +182,5 @@ export function useStep6Data(
 
     processed.sort((a, b) => parseInt(a.id) - parseInt(b.id));
     return processed;
-  }, [changeActiveTab, parsedSampleData, changeActiveGrade, grade2HistoryData, grade3Sem1HistoryData, adjustmentLog, changeHierarchyRules, timeSlots, getChangeSubjectCategory]);
+  }, [changeActiveTab, parsedSampleData, changeActiveGrade, grade2HistoryData, grade3Sem1HistoryData, adjustmentLog, changeHierarchyRules, timeSlots, getChangeSubjectCategory, roster, workYear]);
 }

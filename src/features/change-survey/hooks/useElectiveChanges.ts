@@ -4,7 +4,7 @@ import { CHANGE_OFFSETS } from "../../year-data/lib/cohortStore";
 import type { ChangeGradeKey, ElectiveChange, GradeStringArrays, TimetableData } from "../types";
 import type { StudentTimeData } from "../../../types";
 import { normalizeSubject, sameSubject } from "../lib/subjectMatch";
-import { allIdsOf, changeStoreName, type ChangeSemester } from "../lib/semester";
+import { changeStoreName, lookupHistoryById, type ChangeSemester } from "../lib/semester";
 import { useYearData } from "../../year-data/YearDataContext";
 
 export interface ChangeLogEntry {
@@ -333,14 +333,9 @@ export function useElectiveChanges(
       // "다년도 분석"(useStep6Data)과 같은 이전 학기 이수 기록 — 신청후 과목을 예전에 이미
       // 들었으면(2학년: 1학기 기록, 3학년: 2학년 전체 + 3학년 1학기 기록) 잡아냅니다.
       // 진급으로 학번이 바뀐 학생은 명단의 다른 학번으로도 찾는다.
-      const lookupHistory = (map: Record<string, string[]>, studentId: string): string[] => {
+      const lookupHistory = (map: Record<string, string[]>, studentId: string): string[] =>
         // 학번이 입학년도를 넘어 겹칠 수 있어, 이 학년 자리 학생들의 입학년도 명단으로만 다른 학번을 찾는다
-        const cohortRoster = roster.filter((r) => r.cohort === workYear - CHANGE_OFFSETS[grade]);
-        for (const id of [String(studentId), ...allIdsOf(String(studentId).trim(), cohortRoster)]) {
-          if (map[id]) return map[id];
-        }
-        return [];
-      };
+        lookupHistoryById(map, studentId, roster.filter((r) => r.cohort === workYear - CHANGE_OFFSETS[grade]));
       const completedBeforeOf = (studentId: string): string[] => {
         if (grade === "grade2") return lookupHistory(grade2HistoryData.grade2 || {}, studentId);
         return [
