@@ -4,6 +4,17 @@
 
 ---
 
+### 2026-11-27
+
+**[브랜치 `feature/linked-tabs`] 저장 파일(작업 내역 JSON) 용량 줄이기 — 한 줄 저장 + gzip 압축:**
+- **계기:** 수강신청 회차가 해마다 쌓이는 구조라 저장 파일이 커진다. 실제 저장 파일 하나가 10.9MB였고, 들여쓰기(`JSON.stringify(…, null, 2)`) 때문에 줄이 21만 개였다. 내용은 탭별 데이터와 `cohortStore`에 같은 자료가 이중으로 들어 있고, 업로드한 엑셀 하나가 원본(base64)·읽은 표(`rawSheetData`)·가공 결과(`processedData`) 세 형태로 저장된다.
+- **DB는 두지 않기로 함:** 이 도구는 로그인 없이 브라우저에서만 돌고 학생 명단이 서버로 가지 않는 것이 장점이다. 서버에 올리면 개인정보 보호 설계가 따로 필요하다.
+- **한 줄 저장(`52ffdb7`):** 들여쓰기 제거만으로 10.9MB → 8.0MB(약 26% 감소, 내용 동일 확인).
+- **gzip 압축 저장:** `year-data/lib/backupFile.ts`의 `saveBackupFile(data, baseName, compress)`/`readBackupFile(file)`을 5개 탭(기초자료·수요조사·본조사·타임배정·선택과목 변경)이 같이 쓴다(탭마다 복붙돼 있던 저장·불러오기 입출력 코드를 이 한 곳으로 합침). 「저장하기」는 `.json.gz`(같은 파일 1.17MB, 약 89% 감소), 옆의 「JSON으로 내보내기」(`JsonExportButton`)는 압축 없는 `.json`. 브라우저 내장 `CompressionStream`/`DecompressionStream`을 쓰므로 새 패키지는 없다.
+- **하위 호환:** 불러오기는 파일 맨 앞 두 바이트(`1f 8b`)로 압축 여부를 알아봐서 옛 `.json`(들여쓰기 있는 것 포함)도 새 `.json.gz`도 열린다. 입력창 `accept`는 `.json,.gz`(`BACKUP_ACCEPT`). 번들 형식(`{version:3, demand, main, change, timeAlloc, base}`)은 그대로다. 압축을 못 하는 오래된 브라우저에서는 저장이 압축 없이 `.json`으로 떨어진다.
+- **검증:** `tsc` 통과. 실제 저장 파일로 옛 `.json` / 새 `.json.gz` / 내보낸 `.json` 세 경로를 읽어 원본과 완전히 같음, 깨진 gzip은 오류로 거름. 브라우저에서 합성 번들로 `.json.gz` 불러오기·들여쓰기 `.json` 불러오기·깨진 gzip 불러오기(안내 창)와 「저장하기」(`.json.gz`, gzip 확인)·「JSON으로 내보내기」(`.json`) 저장 내용 확인.
+- **아직 안 한 것(필요하면):** 가공 결과(`processedData`)를 저장하지 않고 불러올 때 다시 계산, 지난 회차의 원본 업로드 정리 — 둘 다 불러오기 코드를 건드려서 이번에는 하지 않았다.
+
 ### 2026-11-25
 
 **[브랜치 `feature/linked-tabs`] 타임별 학생 명단의 "학번 기준 / 정렬" 선택:**

@@ -20,6 +20,8 @@ import { BaseDataNotice } from "../../features/year-data/components/BaseDataNoti
 import { excludedIdSet, isExcludedRow } from "../../features/year-data/lib/roster";
 import { GuideLink } from "@/features/guide/components/GuideLink";
 import { WorkYearSelect } from "../../features/year-data/components/WorkYearSelect";
+import { BACKUP_ACCEPT, readBackupFile, saveBackupFile } from "@/features/year-data/lib/backupFile";
+import { JsonExportButton } from "@/features/year-data/components/JsonExportButton";
 
 const STEPS = [
   { key: "input", label: "① 데이터 입력" },
@@ -86,7 +88,7 @@ export function TimeAllocationTab() {
   // 다른 탭들과 동일한 저장/불러오기 번들 — MainSurveyTab.tsx 의 handleSaveBackup/handleLoadBackup 과 같은 로직.
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleSaveBackup = async () => {
+  const handleSaveBackup = async (compress: boolean) => {
     const w = window as unknown as Record<string, () => unknown>;
     const fullBackup = {
       version: 3,
@@ -97,63 +99,16 @@ export function TimeAllocationTab() {
       base: w.getBaseBackup?.() || {},
     };
 
-    // 들여쓰기 없이 한 줄로 저장해 파일 크기를 줄입니다(불러오기는 둘 다 읽음)
-    const jsonString = JSON.stringify(fullBackup);
-    const suggestedName = "2026학년도 타임(구획) 배정.json";
-
-    // 저장 위치를 직접 고르게 showSaveFilePicker를 먼저 시도합니다. 이게 실패하는
-    // 환경(임베디드 미리보기 등, iframe 여부로는 못 잡아내는 플랫폼 제약)에서는 사용자가
-    // 취소한 게 아닌 한 일반 다운로드로 자동 대체합니다 — 실패한 저장이 빈 파일을 남기고
-    // 그 빈 파일을 나중에 불러오면 JSON 파싱 오류가 나는 걸 막기 위함입니다(실제로 겪음).
-    let savedViaPicker = false;
-    if ("showSaveFilePicker" in window) {
-      try {
-        const showSaveFilePicker = (
-          window as unknown as {
-            showSaveFilePicker: (opts: unknown) => Promise<{
-              createWritable: () => Promise<{ write: (s: string) => Promise<void>; close: () => Promise<void> }>;
-            }>;
-          }
-        ).showSaveFilePicker;
-        const handle = await showSaveFilePicker({
-          suggestedName,
-          types: [{ description: "JSON 파일", accept: { "application/json": [".json"] } }],
-        });
-        const writable = await handle.createWritable();
-        await writable.write(jsonString);
-        await writable.close();
-        savedViaPicker = true;
-      } catch (err) {
-        if ((err as Error).name === "AbortError") return; // 사용자가 대화상자를 닫음 — 조용히 종료
-        console.warn("showSaveFilePicker 저장 실패, 다운로드로 대체합니다:", err);
-      }
-    }
-    if (!savedViaPicker) {
-      try {
-        const blob = new Blob([jsonString], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = suggestedName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      } catch (err) {
-        console.error("Failed to save file:", err);
-        window.alert("파일 저장 중 오류가 발생했습니다.");
-      }
-    }
+    // 압축 저장이 기본(.json.gz), compress=false 면 압축 없는 .json (공용 함수: year-data/lib/backupFile.ts)
+    await saveBackupFile(fullBackup, "2026학년도 타임(구획) 배정", compress);
   };
 
   const handleLoadBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = (evt) => {
+    readBackupFile(file).then((content) => {
       try {
-        const content = evt.target?.result as string;
         const parsed = JSON.parse(content);
         const w = window as unknown as Record<string, (obj: unknown) => void>;
 
@@ -174,8 +129,10 @@ export function TimeAllocationTab() {
         console.error("Failed to parse file:", err);
         window.alert("파일 형식이 잘못되었습니다.");
       }
-    };
-    reader.readAsText(file);
+    }).catch((err) => {
+      console.error("Failed to read file:", err);
+      window.alert("파일을 읽을 수 없습니다.");
+    });
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -190,7 +147,7 @@ export function TimeAllocationTab() {
           <div className="flex flex-wrap gap-2 min-w-0 sm:shrink-0">
             <input
               type="file"
-              accept=".json"
+              accept={BACKUP_ACCEPT}
               className="hidden"
               ref={fileInputRef}
               onChange={handleLoadBackup}
@@ -205,12 +162,13 @@ export function TimeAllocationTab() {
               불러오기
             </button>
             <button
-              onClick={handleSaveBackup}
+              onClick={() => handleSaveBackup(true)}
               className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-sm font-medium rounded-xl transition-all border border-amber-500/50 shadow-md shadow-amber-500/20"
             >
               <Save className="w-4 h-4" />
               저장하기
             </button>
+            <JsonExportButton onClick={() => handleSaveBackup(false)} />
           </div>
         </div>
         <div className="flex flex-wrap gap-2">

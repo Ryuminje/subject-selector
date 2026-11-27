@@ -21,6 +21,8 @@ import type { PromotionEntry } from "../../features/main-survey/lib/promotion";
 import type { GradeKey } from "../../types";
 import { GuideLink } from "@/features/guide/components/GuideLink";
 import { WorkYearSelect } from "../../features/year-data/components/WorkYearSelect";
+import { BACKUP_ACCEPT, readBackupFile, saveBackupFile } from "@/features/year-data/lib/backupFile";
+import { JsonExportButton } from "@/features/year-data/components/JsonExportButton";
 
 type BaseTab = "curriculum" | "hierarchy" | "promotion";
 
@@ -99,7 +101,7 @@ export function BaseDataTab() {
   // 단계 컴포넌트의 "다음 단계" 버튼이 옛 탭 id("upload")를 넘기면 이 탭의 마지막 단계로 보냅니다.
   const goTo = (tab: string) => setActiveTab(tab === "upload" ? "promotion" : (tab as BaseTab));
 
-  const handleSaveBackup = async () => {
+  const handleSaveBackup = async (compress: boolean) => {
     const w = window as Win;
     const fullBackup = {
       version: 3,
@@ -109,60 +111,16 @@ export function BaseDataTab() {
       timeAlloc: w.getTimeAllocBackup?.() || {},
       base: w.getBaseBackup?.() || {},
     };
-    // 들여쓰기 없이 한 줄로 저장해 파일 크기를 줄입니다(불러오기는 둘 다 읽음)
-    const jsonString = JSON.stringify(fullBackup);
-    const suggestedName = "2026학년도 수강신청 도우미.json";
-
-    // 저장 위치를 직접 고르게 showSaveFilePicker를 먼저 시도하고, 안 되는 환경에서는 일반 다운로드로 대체합니다
-    // (실패한 저장이 빈 파일을 남기는 걸 막기 위함 — 다른 탭들과 같은 방식).
-    let savedViaPicker = false;
-    if ("showSaveFilePicker" in window) {
-      try {
-        const showSaveFilePicker = (
-          window as unknown as {
-            showSaveFilePicker: (opts: unknown) => Promise<{
-              createWritable: () => Promise<{ write: (s: string) => Promise<void>; close: () => Promise<void> }>;
-            }>;
-          }
-        ).showSaveFilePicker;
-        const handle = await showSaveFilePicker({
-          suggestedName,
-          types: [{ description: "JSON 파일", accept: { "application/json": [".json"] } }],
-        });
-        const writable = await handle.createWritable();
-        await writable.write(jsonString);
-        await writable.close();
-        savedViaPicker = true;
-      } catch (err) {
-        if ((err as Error).name === "AbortError") return;
-        console.warn("showSaveFilePicker 저장 실패, 다운로드로 대체합니다:", err);
-      }
-    }
-    if (!savedViaPicker) {
-      try {
-        const blob = new Blob([jsonString], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = suggestedName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      } catch (err) {
-        console.error("Failed to save file:", err);
-        window.alert("파일 저장 중 오류가 발생했습니다.");
-      }
-    }
+    // 압축 저장이 기본(.json.gz), compress=false 면 압축 없는 .json (공용 함수: year-data/lib/backupFile.ts)
+    await saveBackupFile(fullBackup, "2026학년도 수강신청 도우미", compress);
   };
 
   const handleLoadBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
+    readBackupFile(file).then((content) => {
       try {
-        const parsed = JSON.parse(evt.target?.result as string);
+        const parsed = JSON.parse(content);
         const w = window as Win;
         if (parsed.version >= 2) {
           w.loadDemandBackup?.(parsed.demand || {});
@@ -179,8 +137,10 @@ export function BaseDataTab() {
       } catch {
         window.alert("올바르지 않은 백업 파일입니다.");
       }
-    };
-    reader.readAsText(file);
+    }).catch((err) => {
+      console.error("Failed to read file:", err);
+      window.alert("파일을 읽을 수 없습니다.");
+    });
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -190,7 +150,7 @@ export function BaseDataTab() {
         <div className="flex items-center justify-between gap-3 flex-wrap w-full">
           <h1 className="text-2xl font-extrabold tracking-tight text-stone-900 break-keep">명신고등학교 기초자료 입력</h1>
           <div className="flex flex-wrap gap-2 min-w-0 sm:shrink-0">
-            <input type="file" accept=".json" className="hidden" ref={fileInputRef} onChange={handleLoadBackup} />
+            <input type="file" accept={BACKUP_ACCEPT} className="hidden" ref={fileInputRef} onChange={handleLoadBackup} />
             <WorkYearSelect />
             <GuideLink
               slug="enrollment"
@@ -204,12 +164,13 @@ export function BaseDataTab() {
               불러오기
             </button>
             <button
-              onClick={handleSaveBackup}
+              onClick={() => handleSaveBackup(true)}
               className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-sm font-medium rounded-xl transition-all border border-amber-500/50 shadow-md shadow-amber-500/20"
             >
               <Save className="w-4 h-4" />
               저장하기
             </button>
+            <JsonExportButton onClick={() => handleSaveBackup(false)} />
           </div>
         </div>
 
