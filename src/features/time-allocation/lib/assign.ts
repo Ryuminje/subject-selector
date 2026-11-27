@@ -28,6 +28,16 @@ export interface AllocContext {
   fixedCap: Record<number, number>;
   /** semesterKeyOf(subject) → 그 학기의 설정. 1학기/2학기는 서로 다른 설정으로 완전히 독립. */
   bySemester: Record<string, SemesterAllocInfo>;
+  /** 과목 idx → 그 과목을 놓을 수 있는 타임 범위(교과군에 범위를 정했을 때). 없거나 null 이면 학기 전체. */
+  subjectTimes?: Array<{ from: number; to: number } | null | undefined>;
+}
+
+/** 과목이 놓일 수 있는 타임 목록 — 교과군에 타임 범위를 정했으면 그 범위, 아니면 0..T-1 전체. */
+export function allowedTimes(ctx: AllocContext, s: number, T: number): number[] {
+  const r = ctx.subjectTimes?.[s];
+  const out: number[] = [];
+  for (let t = r ? Math.max(0, r.from) : 0; t <= (r ? Math.min(T - 1, r.to) : T - 1); t++) out.push(t);
+  return out.length ? out : [...Array(T).keys()];
 }
 
 const DEFAULT_CAP = 29;
@@ -426,7 +436,7 @@ export function pickTimes(
   });
   const score = (t: number) =>
     inT[t].reduce((a, u) => a + co[s][u] / placement[u].length, 0) + 0.02 * seats[t];
-  return [...Array(T).keys()]
+  return allowedTimes(ctx, s, T)
     .filter((t) => !exclude.has(t))
     .sort((a, b) => score(a) - score(b))
     .slice(0, k);
@@ -526,9 +536,14 @@ export function optimize(
     placement = initialPlacement(semCtx, sections, co, placement);
     let best = cost(semCtx, placement).value;
     const ownTimes = ctx.bySemester[key]?.ownTimes ?? ctx.numTimes;
+    // 교과군에 타임 범위를 정했으면 과목마다 그 범위 안에서만 움직인다(범위가 없으면 학기 전체)
+    const allowed = new Map<number, number[]>();
+    semCtx.subjects.forEach((_, i) => {
+      if (semCtx.selected[i]) allowed.set(i, allowedTimes(semCtx, i, ownTimes));
+    });
     const movable = semCtx.subjects
       .map((_, i) => i)
-      .filter((i) => semCtx.selected[i] && placement[i].length > 0 && placement[i].length < ownTimes);
+      .filter((i) => semCtx.selected[i] && placement[i].length > 0 && placement[i].length < allowed.get(i)!.length);
     const t0 = now();
     while (movable.length && now() - t0 < budgetMs) {
       iter++;
@@ -541,6 +556,7 @@ export function optimize(
         const ts = placement[s][Math.floor(rand() * placement[s].length)];
         const tu = placement[u][Math.floor(rand() * placement[u].length)];
         if (ts === tu || placement[s].includes(tu) || placement[u].includes(ts)) continue;
+        if (!allowed.get(s)!.includes(tu) || !allowed.get(u)!.includes(ts)) continue; // 서로의 범위 밖으로는 못 옮김
         const prevS = placement[s];
         const prevU = placement[u];
         placement[s] = prevS.map((t) => (t === ts ? tu : t));
@@ -554,7 +570,7 @@ export function optimize(
         const s = movable[Math.floor(rand() * movable.length)];
         const set = new Set(placement[s]);
         const t1 = placement[s][Math.floor(rand() * placement[s].length)];
-        const free = [...Array(ownTimes).keys()].filter((t) => !set.has(t));
+        const free = allowed.get(s)!.filter((t) => !set.has(t));
         if (!free.length) continue;
         const t2 = free[Math.floor(rand() * free.length)];
         const prevS = placement[s];

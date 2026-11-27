@@ -389,6 +389,43 @@ export function AllocationGridStep({ api, fileLabel = "" }: Props) {
                         onChange={(e) => api.toggleGroup(hg.gi, e.target.checked)}
                       />
                     </label>
+                    <div
+                      className="mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-normal text-stone-600"
+                      title="이 교과군의 과목을 놓을 타임 범위입니다. 배정 최적화·분반 추가가 이 범위 안에서만 움직입니다(전체 = 제한 없음)."
+                    >
+                      <span className="mr-0.5">타임</span>
+                      <select
+                        value={state.groupTimes?.[hg.gi]?.from ?? -1}
+                        disabled={dis}
+                        onChange={(e) => {
+                          const v = +e.target.value;
+                          api.setGroupTimes(hg.gi, v < 0 ? null : { from: v, to: Math.max(v, state.groupTimes?.[hg.gi]?.to ?? v) });
+                        }}
+                        className="px-0.5 border border-stone-200 rounded bg-white"
+                      >
+                        <option value={-1}>전체</option>
+                        {Array.from({ length: Math.max(numTimes, 10) }, (_, t) => (
+                          <option key={t} value={t}>{timeLabel({ startLetter: state.startLetter }, t)}</option>
+                        ))}
+                      </select>
+                      {state.groupTimes?.[hg.gi] && (
+                        <>
+                          ~
+                          <select
+                            value={state.groupTimes[hg.gi].to}
+                            disabled={dis}
+                            onChange={(e) => api.setGroupTimes(hg.gi, { from: state.groupTimes![hg.gi].from, to: +e.target.value })}
+                            className="px-0.5 border border-stone-200 rounded bg-white"
+                          >
+                            {Array.from({ length: Math.max(numTimes, 10) }, (_, t) => t)
+                              .filter((t) => t >= state.groupTimes![hg.gi].from)
+                              .map((t) => (
+                                <option key={t} value={t}>{timeLabel({ startLetter: state.startLetter }, t)}</option>
+                              ))}
+                          </select>
+                        </>
+                      )}
+                    </div>
                   </th>
                 ) : (
                   <th key={`com-${hgi}`} className="border border-stone-200 px-2 py-1 bg-emerald-50" colSpan={hg.items.length}>
@@ -549,6 +586,11 @@ export function AllocationGridStep({ api, fileLabel = "" }: Props) {
                     if (!state.selected[i])
                       return <td key={`s-${i}`} className="border border-stone-200 bg-stone-50/50" />;
                     const count = countAt(state.placement[i] ?? [], t);
+                    // 교과군에 정한 타임 범위 밖 칸은 막아 둔다
+                    const gr = state.groupTimes?.[s.group];
+                    if (count === 0 && gr && (t < gr.from || t > gr.to)) {
+                      return <td key={`s-${i}`} title="이 교과군의 타임 범위 밖" className="border border-stone-200 bg-stone-100/70" />;
+                    }
                     if (count === 0) {
                       return (
                         <td

@@ -138,6 +138,11 @@ export interface TimeAllocGradeState {
   roomPins?: Record<string, RoomPin>;
   /** 기준 학번의 학년(1·2·3). 없으면 불러온 파일의 학번 그대로. 본조사에서 다시 불러와도 같은 기준을 적용합니다. 옛 저장 파일에는 없음. */
   idGrade?: 1 | 2 | 3;
+  /**
+   * 교과군(그룹 번호) → 그 군의 과목을 놓을 수 있는 타임 범위(타임 번호, 양끝 포함). 없으면 학기 전체.
+   * 예: D군은 A~D(0~3), E군은 E(4)만. 배정 최적화·분반 추가·직접 클릭이 이 범위 안에서만 움직입니다. 옛 저장 파일에는 없음.
+   */
+  groupTimes?: Record<number, { from: number; to: number }>;
 }
 
 /** runAssign 결과. 저장하지 않고 훅 상태로만 들고 있습니다. */

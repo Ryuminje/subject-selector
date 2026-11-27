@@ -118,6 +118,11 @@ function stateForRoster(
     fixedCap: {},
     placement: roster.subjects.map(() => []),
     confirmed: false,
+    // 교과군 구성이 같으면 정해 둔 타임 범위를 이어받고, 달라졌으면(그룹 번호가 바뀜) 지운다
+    groupTimes:
+      prev.roster && prev.roster.groups.map((x) => x.name).join("|") === roster.groups.map((x) => x.name).join("|")
+        ? prev.groupTimes
+        : undefined,
   };
 }
 
@@ -160,6 +165,8 @@ export interface TimeAllocationApi {
   setNumElectiveTimes: (key: string, n: number) => void;
   toggleSelected: (idx: number) => void;
   toggleGroup: (groupIdx: number, on: boolean) => void;
+  /** 교과군의 과목을 놓을 타임 범위(타임 번호, 양끝 포함)를 정합니다. null = 제한 없음(학기 전체). 범위 밖 배치는 지워집니다. */
+  setGroupTimes: (groupIdx: number, range: { from: number; to: number } | null) => void;
   /** 한 학기의 모든 과목을 배정 대상으로 켜거나 끕니다(배정 최적화 범위 선택용). */
   toggleSemester: (key: string, on: boolean) => void;
   setSection: (idx: number, n: number) => void;
@@ -265,6 +272,8 @@ export function useTimeAllocation(): TimeAllocationApi {
       selected: state.selected,
       fixedCap: state.fixedCap,
       bySemester,
+      // 교과군별 타임 범위(없으면 학기 전체)
+      subjectTimes: state.groupTimes ? state.roster.subjects.map((s) => state.groupTimes![s.group] ?? null) : undefined,
     };
   }, [state, semesterKeys, bandInfoByKey, numTimes]);
 
@@ -514,6 +523,31 @@ export function useTimeAllocation(): TimeAllocationApi {
     [patch],
   );
 
+  const setGroupTimes = useCallback(
+    (groupIdx: number, range: { from: number; to: number } | null) =>
+      patch((g) => {
+        if (g.confirmed || !g.roster) return g;
+        const roster = g.roster;
+        const groupTimes = { ...(g.groupTimes ?? {}) };
+        if (range) groupTimes[groupIdx] = { from: Math.max(0, Math.min(range.from, range.to)), to: Math.max(0, Math.max(range.from, range.to)) };
+        else delete groupTimes[groupIdx];
+        const r = groupTimes[groupIdx];
+        const cols = roster.groups[groupIdx]?.cols ?? [];
+        // 범위가 그 학기의 타임 수를 넘으면 선택과목 타임 수를 그만큼 늘린다
+        let settingsBySemester = g.settingsBySemester;
+        if (r && cols.length) {
+          const key = semesterKeyOf(roster.subjects[cols[0]]);
+          const cur = settingsOf(g, key);
+          const nt = totalTimes(cur.numElectiveTimes, cur.common);
+          if (r.to >= nt) settingsBySemester = { ...settingsBySemester, [key]: { ...cur, numElectiveTimes: cur.numElectiveTimes + (r.to + 1 - nt) } };
+        }
+        // 범위 밖에 있던 배치는 지운다(다시 배정 최적화하면 범위 안에 채워짐)
+        const placement = g.placement.map((p, idx) => (r && cols.includes(idx) ? p.filter((t) => t >= r.from && t <= r.to) : p));
+        return { ...g, groupTimes, settingsBySemester, placement };
+      }),
+    [patch],
+  );
+
   const toggleSemester = useCallback(
     (key: string, on: boolean) =>
       patch((g) => {
@@ -605,6 +639,9 @@ export function useTimeAllocation(): TimeAllocationApi {
         const placement = g.placement.slice();
         const cur = placement[idx] ?? [];
         const action = mode ?? (cur.includes(t) ? "remove" : "add");
+        // 교과군에 타임 범위가 있으면 그 밖의 타임에는 놓을 수 없다
+        const range = g.roster ? g.groupTimes?.[g.roster.subjects[idx].group] : undefined;
+        if (action === "add" && range && (t < range.from || t > range.to)) return g;
         if (action === "remove") {
           const at = cur.indexOf(t);
           placement[idx] = at >= 0 ? [...cur.slice(0, at), ...cur.slice(at + 1)] : cur;
@@ -822,6 +859,7 @@ export function useTimeAllocation(): TimeAllocationApi {
     setNumElectiveTimes,
     toggleSelected,
     toggleGroup,
+    setGroupTimes,
     toggleSemester,
     setSection,
     toggleFixedCap,
