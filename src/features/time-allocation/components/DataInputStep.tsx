@@ -62,6 +62,40 @@ export function DataInputStep({ api, onLoadFromMain, onUpdateIds }: Props) {
         </button>
       </div>
 
+      {roster && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 space-y-2">
+          <div className="text-sm font-semibold text-stone-800">기준 학번</div>
+          <p className="text-xs text-stone-600">
+            반 고정 공통과목(구획)은 학번의 반으로 계산합니다. 기초자료 학생 명단에 있는 학번 중 어느 학년 학번으로 배정할지 고르세요.
+            {state.idGrade ? "" : " 지금은 불러온 파일의 학번 그대로입니다."}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => api.setIdGrade(null)}
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${
+                !state.idGrade ? "bg-amber-500 text-white border-amber-500" : "bg-white text-stone-700 border-stone-300 hover:bg-amber-50"
+              }`}
+            >
+              불러온 파일의 학번
+            </button>
+            {api.idChoices.map((c) => (
+              <button
+                key={c.grade}
+                onClick={() => api.setIdGrade(c.grade)}
+                className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${
+                  state.idGrade === c.grade ? "bg-amber-500 text-white border-amber-500" : "bg-white text-stone-700 border-stone-300 hover:bg-amber-50"
+                }`}
+              >
+                {c.grade}학년 학번 <span className="opacity-80">({c.count}/{roster.students.length}명)</span>
+              </button>
+            ))}
+          </div>
+          {api.idChoices.length === 0 && (
+            <p className="text-xs text-stone-500">기초자료 탭의 학생 명단에 이 학생들의 학번이 없어 고를 수 있는 학년이 없습니다.</p>
+          )}
+        </div>
+      )}
+
       <textarea
         value={state.rawText}
         onChange={(e) => api.setRawText(e.target.value)}

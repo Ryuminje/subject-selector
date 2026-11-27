@@ -107,7 +107,11 @@ export function exportRiroschoolXlsx(
   droppedCols.forEach((c) => colSubject.delete(c));
 
   const studentRowOf = new Map<string, number>();
-  ctx.students.forEach((st, i) => studentRowOf.set(String(st.id).trim(), i));
+  // 기준 학번을 바꿨어도 원본 파일에는 불러올 때의 학번(srcId)이 적혀 있으므로 그 학번으로도 행을 찾는다
+  ctx.students.forEach((st, i) => {
+    studentRowOf.set(String(st.id).trim(), i);
+    if (st.srcId) studentRowOf.set(String(st.srcId).trim(), i);
+  });
 
   const res: RiroschoolResult = { rows: 0, filled: 0, unassigned: 0 };
   const sheetRowOf = new Map<number, number>(); // 학생 인덱스 → 시트 행 번호(구획 열을 채울 때 씀)

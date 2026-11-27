@@ -32,6 +32,8 @@ export interface RosterStudent {
   name: string;
   classNum?: string; // 반 라벨(앱 데이터 경로는 명시, TSV 경로는 학번에서 유도)
   oldId?: string; // 진급 적용 전 학번(진급을 적용한 학생만) — 내보내기에서 "이전학번"으로 선택 출력
+  /** 기준 학번을 바꾸기 전, 불러올 때의 학번(원본 파일의 학번). 바꾸지 않았으면 없음 — 내보내기가 원본 파일의 행을 찾을 때 씁니다. */
+  srcId?: string;
   cnt: number; // "과목수" 열(없으면 0) — 붙여넣기 누락 검증용
   choices: number[]; // subjects 인덱스, 오름차순
 }
@@ -134,6 +136,8 @@ export interface TimeAllocGradeState {
   confirmed: boolean;
   /** 타임별 시간표 엑셀의 특별실 고정(키 = buildTimetableEntries 의 key). 옛 저장 파일에는 없을 수 있음. */
   roomPins?: Record<string, RoomPin>;
+  /** 기준 학번의 학년(1·2·3). 없으면 불러온 파일의 학번 그대로. 본조사에서 다시 불러와도 같은 기준을 적용합니다. 옛 저장 파일에는 없음. */
+  idGrade?: 1 | 2 | 3;
 }
 
 /** runAssign 결과. 저장하지 않고 훅 상태로만 들고 있습니다. */

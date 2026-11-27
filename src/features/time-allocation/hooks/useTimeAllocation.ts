@@ -42,6 +42,8 @@ import {
 } from "../lib/assign";
 import { perTimeRows } from "../lib/gridModel";
 import { rosterFromMainSurvey, type MainSurveySnapshot } from "../lib/fromMainSurvey";
+import { applyIdGrade, idGradeChoices, type IdGrade } from "../lib/idGrade";
+import { useYearData } from "../../year-data/YearDataContext";
 
 type GradeMap = Record<GradeKey, TimeAllocGradeState>;
 type Msg = { text: string; kind: "info" | "error" } | null;
@@ -145,6 +147,10 @@ export interface TimeAllocationApi {
   loadFromMain: (snap: MainSurveySnapshot) => void;
   /** 이미 만든 배정(배치·설정)은 그대로 두고, 명단의 학번·반만 본조사의 진급 학번으로 바꿉니다. */
   updateIdsFromMain: (snap: MainSurveySnapshot) => void;
+  /** 기초자료 명단에 학번이 있는 학년(사람 수 포함) — 기준 학번 선택지 */
+  idChoices: { grade: IdGrade; count: number }[];
+  /** 기준 학번을 바꿉니다(null = 불러온 파일의 학번으로 되돌림). 반이 바뀌므로 구획 위치가 다시 계산됩니다. */
+  setIdGrade: (grade: IdGrade | null) => void;
   loadSampleText: (t: string) => void;
 
   // 그리드 설정 (학기별)
@@ -186,6 +192,17 @@ export function useTimeAllocation(): TimeAllocationApi {
   const [message, setMessage] = useState<Msg>(null);
 
   const state = grades[activeGrade];
+
+  // 기초자료 학생 명단 중 이 학년 자리의 입학생만(학번이 입학년도를 넘어 겹칠 수 있음)
+  const { roster: yearRoster, workYear } = useYearData();
+  const cohortRoster = useMemo(
+    () => yearRoster.filter((r) => r.cohort === workYear - GRADE_OFFSETS[activeGrade]),
+    [yearRoster, workYear, activeGrade],
+  );
+  const idChoices = useMemo(
+    () => (state.roster ? idGradeChoices(state.roster.students, cohortRoster) : []),
+    [state.roster, cohortRoster],
+  );
 
   const patch = useCallback(
     (mut: (g: TimeAllocGradeState) => TimeAllocGradeState) => {
@@ -327,6 +344,10 @@ export function useTimeAllocation(): TimeAllocationApi {
           return prev;
         }
         const next = stateForRoster(g, roster, "main", "", sectionHints);
+        // 앞서 고른 기준 학번이 있으면 새로 불러온 명단에도 같은 기준을 적용한다
+        if (g.idGrade && next.roster) {
+          next.roster = { ...next.roster, students: applyIdGrade(next.roster.students, cohortRoster, g.idGrade).students };
+        }
         // 본조사 3단계에서 정한 개설 여부를 그대로 반영했음을 알린다(폐강 제외 · 반 수 미확정 안내)
         const notes: string[] = [];
         if (summary?.closed.length) notes.push(`폐강 ${summary.closed.length}과목은 배정에서 뺐습니다(학생 신청 ${summary.droppedChoices}건 제외: ${summary.closed.join(", ")})`);
@@ -338,7 +359,7 @@ export function useTimeAllocation(): TimeAllocationApi {
         return { ...prev, [activeGrade]: next };
       });
     },
-    [activeGrade],
+    [activeGrade, cohortRoster],
   );
 
   const updateIdsFromMain = useCallback(
@@ -361,10 +382,11 @@ export function useTimeAllocation(): TimeAllocationApi {
         }
         let updated = 0;
         const students = g.roster.students.map((st) => {
-          const m = byOld.get(st.id.trim());
+          // 기준 학번을 바꿔 두었어도 원본(본조사 파일)의 학번으로 찾는다
+          const m = byOld.get((st.srcId ?? st.id).trim());
           if (!m) return st;
           updated++;
-          return { ...st, id: m.id, classNum: m.classNum, no: m.no || st.no, oldId: m.oldId };
+          return { ...st, id: m.id, classNum: m.classNum, no: m.no || st.no, oldId: m.oldId, srcId: undefined };
         });
         // 학생 번호(인덱스)에 묶인 저장값이 없어 새 학번 순서로 다시 정렬해도 배치는 영향받지 않는다
         students.sort((a, b) => Number(a.id) - Number(b.id));
@@ -376,10 +398,30 @@ export function useTimeAllocation(): TimeAllocationApi {
             ". 반이 바뀐 학생의 반 고정 공통과목(구획)은 새 반 기준으로 다시 계산됩니다 — 미배정이 생겼다면 ② 타임 배정에서 배정 최적화를 눌러 정리하세요.",
           kind: "info",
         });
-        return { ...prev, [activeGrade]: { ...g, roster: { ...g.roster, students } } };
+        return { ...prev, [activeGrade]: { ...g, idGrade: undefined, roster: { ...g.roster, students } } };
       });
     },
     [activeGrade],
+  );
+
+  const setIdGrade = useCallback(
+    (grade: IdGrade | null) => {
+      setGrades((prev) => {
+        const g = prev[activeGrade];
+        if (!g.roster) return prev;
+        const r = applyIdGrade(g.roster.students, cohortRoster, grade);
+        const label = grade === null ? "불러온 파일의 학번" : `${grade}학년 학번`;
+        setMessage({
+          text:
+            `기준 학번을 ${label}으로 바꿨습니다: ${r.changed}명 변경` +
+            (r.missing ? `, ${r.missing}명은 기초자료 명단에 ${label}이 없어 그대로 둠` : "") +
+            ". 반이 바뀐 학생의 반 고정 공통과목(구획)은 새 반 기준으로 다시 계산됩니다 — 미배정이 생겼다면 ② 타임 배정에서 배정 최적화를 눌러 정리하세요.",
+          kind: r.missing ? "error" : "info",
+        });
+        return { ...prev, [activeGrade]: { ...g, idGrade: grade ?? undefined, roster: { ...g.roster, students: r.students } } };
+      });
+    },
+    [activeGrade, cohortRoster],
   );
 
   const loadSampleText = useCallback(
@@ -771,6 +813,8 @@ export function useTimeAllocation(): TimeAllocationApi {
     loadFromPaste,
     loadFromMain,
     updateIdsFromMain,
+    idChoices,
+    setIdGrade,
     loadSampleText,
     setCap,
     setAllowOver,
