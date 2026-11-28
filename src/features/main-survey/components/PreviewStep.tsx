@@ -46,7 +46,7 @@ export function PreviewStep({
             disabled={activeData.length === 0}
           >
             <FileDown className="w-4 h-4" />
-            학생별 확인서 (docx)
+            수강신청 확인서 다운로드(docx)
           </button>
           <button
             onClick={handleExport}
@@ -54,7 +54,7 @@ export function PreviewStep({
             disabled={activeData.length === 0}
           >
             <Download className="w-4 h-4" />
-            {activeGrade === "pre1" ? "1학년" : activeGrade === "grade1" ? "2학년" : "3학년"} 엑셀 다운로드
+            본조사 결과 다운로드
           </button>
         </div>
       </div>

@@ -21,6 +21,13 @@ const thinBorder = {
   right: { style: "thin", color: { rgb: "000000" } }
 };
 
+/** 내려받는 파일 이름에 붙이는 시각 — 2026년 11월 28일 오후 11:35 → "261128-2335" */
+const fileStamp = () => {
+  const now = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(now.getFullYear() % 100)}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`;
+};
+
 export function useChangeExports(
   changeActiveGrade: ChangeGradeKey,
   parsedSampleData: { grade2: StudentTimeData[]; grade3: StudentTimeData[] },
@@ -34,6 +41,8 @@ export function useChangeExports(
   step6Data: Step6Row[],
   /** 타임별 명단 엑셀의 학번 기준·정렬(화면과 같은 설정). 반 배치에는 영향이 없다. */
   rosterView: { idMode: IdMode; sortMode: SortMode; roster: RosterStudent[]; cohort?: number } = { idMode: "file", sortMode: "id", roster: [] },
+  /** 지금 보는 학기 이름("1학기"/"2학기") — 내려받는 파일 이름에 넣는다 */
+  semesterLabel = "",
 ) {
   const idLookup = makeIdLookup(rosterView.roster, rosterView.cohort);
   const handleExportRoster = (isAfter: boolean) => {
@@ -215,8 +224,11 @@ export function useChangeExports(
     });
 
     const prefix = grade === 'grade2' ? '2학년' : '3학년';
-    const suffix = isAfter ? '5단계_변경후명단' : '3단계_변경전명단';
-    XLSX.writeFile(wb, `${prefix}_${suffix}.xlsx`);
+    // 파일명: "2026학년도 입학생(2학년) 1학기 타임별 출석부 (261128-2335).xlsx" — 변경 후 명단(5단계)은 "출석부(최종)"
+    // 입학년도·학년은 이 탭의 학년 기준
+    const who = rosterView.cohort ? `${rosterView.cohort}학년도 입학생(${prefix})` : prefix;
+    const kind = isAfter ? "타임별 출석부(최종)" : "타임별 출석부";
+    XLSX.writeFile(wb, `${who} ${semesterLabel ? `${semesterLabel} ` : ""}${kind} (${fileStamp()}).xlsx`);
   };
 
   const handleExportAttendanceRoster = () => {
@@ -396,7 +408,9 @@ export function useChangeExports(
 
     const prefix = grade === 'grade2' ? '2학년' : '3학년';
     XLSX.utils.book_append_sheet(wb, ws, `출석부 명단`);
-    XLSX.writeFile(wb, `출석부 표지 명단(${prefix}).xlsx`);
+    // 파일명: "2026학년도 입학생(2학년) 1학기 출석부 표지 명단 (261128-2335).xlsx"
+    const who = rosterView.cohort ? `${rosterView.cohort}학년도 입학생(${prefix})` : prefix;
+    XLSX.writeFile(wb, `${who} ${semesterLabel ? `${semesterLabel} ` : ""}출석부 표지 명단 (${fileStamp()}).xlsx`);
   };
 
   const handleExportChanges = () => {
@@ -767,7 +781,9 @@ export function useChangeExports(
     ws["!rows"] = rowHeights;
 
     XLSX.utils.book_append_sheet(wb, ws, "타임별시간표");
-    XLSX.writeFile(wb, `${gradeLabel}_타임별시간표.xlsx`);
+    // 파일명: "2026학년도 입학생(2학년) 1학기 타임별 시간표 (261128-2335).xlsx" — 입학년도·학년은 이 탭의 학년 기준
+    const who = rosterView.cohort ? `${rosterView.cohort}학년도 입학생(${gradeLabel})` : gradeLabel;
+    XLSX.writeFile(wb, `${who} ${semesterLabel ? `${semesterLabel} ` : ""}타임별 시간표 (${fileStamp()}).xlsx`);
   };
 
   return {

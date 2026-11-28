@@ -42,7 +42,7 @@ import {
 } from "../lib/assign";
 import { perTimeRows } from "../lib/gridModel";
 import { rosterFromMainSurvey, type MainSurveySnapshot } from "../lib/fromMainSurvey";
-import { applyIdGrade, idGradeChoices, type IdGrade } from "../lib/idGrade";
+import { applyIdGrade, displayIds, idGradeChoices, type IdGrade } from "../lib/idGrade";
 import { useYearData } from "../../year-data/YearDataContext";
 
 type GradeMap = Record<GradeKey, TimeAllocGradeState>;
@@ -156,6 +156,8 @@ export interface TimeAllocationApi {
   idChoices: { grade: IdGrade; count: number }[];
   /** 기준 학번을 바꿉니다(null = 불러온 파일의 학번으로 되돌림). 반이 바뀌므로 구획 위치가 다시 계산됩니다. */
   setIdGrade: (grade: IdGrade | null) => void;
+  /** 엑셀 출력용 학번(학생 순서 그대로). "src" = 처음 불러온 파일의 학번. 화면·배정에는 영향 없음 */
+  idsFor: (which: IdGrade | "src") => string[];
   loadSampleText: (t: string) => void;
 
   // 그리드 설정 (학기별)
@@ -210,6 +212,8 @@ export function useTimeAllocation(): TimeAllocationApi {
     () => (state.roster ? idGradeChoices(state.roster.students, cohortRoster) : []),
     [state.roster, cohortRoster],
   );
+  // 엑셀 출력용 학번(학생 순서 그대로) — 화면·배정은 그대로 두고 파일에 적는 학번만 다르게 할 때 씁니다
+  const idsFor = (which: IdGrade | "src") => (state.roster ? displayIds(state.roster.students, cohortRoster, which) : []);
 
   const patch = useCallback(
     (mut: (g: TimeAllocGradeState) => TimeAllocGradeState) => {
@@ -852,6 +856,7 @@ export function useTimeAllocation(): TimeAllocationApi {
     updateIdsFromMain,
     idChoices,
     setIdGrade,
+    idsFor,
     loadSampleText,
     setCap,
     setAllowOver,

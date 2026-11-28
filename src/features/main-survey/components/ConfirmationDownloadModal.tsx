@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { FileDown, Loader2, X } from "lucide-react";
 import { schoolName } from "@/config/hub";
+import { useYearData } from "../../year-data/YearDataContext";
+import { cohortLabels } from "../../year-data/lib/gradeLabels";
 import type { GradeKey, ProcessedStudent, SelectedSubjectHours, SubjectMap } from "../../../types";
 import {
   CONFIRMATION_GRADE_LABEL,
@@ -36,7 +38,7 @@ const DOWNLOAD_GAP_MS = 400;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // 학생별 수강신청 확인서(.docx) 다운로드 창.
-// 학년도·서명 날짜는 문서에 그대로 찍히므로 내려받기 전에 고치게 하고, 반은 담임이 자기 반만
+// 서명 날짜는 문서에 그대로 찍히므로 내려받기 전에 고치게 하고, 반은 담임이 자기 반만
 // 뽑거나 여러 반을 반별 파일로 한꺼번에 받는 경우가 많아 골라서 받을 수 있게 했습니다.
 export function ConfirmationDownloadModal({
   isOpen,
@@ -46,7 +48,8 @@ export function ConfirmationDownloadModal({
   selectedSubjectHours,
   subjectMap,
 }: ConfirmationDownloadModalProps) {
-  const [schoolYear, setSchoolYear] = useState<number>(new Date().getFullYear());
+  // 학년도는 고르지 않고 화면 위쪽 "작업 학년도" 설정을 그대로 씁니다.
+  const { workYear: schoolYear } = useYearData();
   const [signDate, setSignDate] = useState<string>(todayIso);
   // 체크를 뺀 반을 기억합니다. "고른 반"으로 두면 학생 목록이 바뀔 때(다시 업로드) 반 목록과 어긋납니다.
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
@@ -106,7 +109,13 @@ export function ConfirmationDownloadModal({
       }
 
       const base = { schoolName, grade: activeGrade, schoolYear, signDate, selectedSubjectHours, subjectMap };
-      const prefix = `${schoolYear}학년도_${gradeLabel}_수강신청확인서`;
+      // 파일명: "2027학년도 입학생(1학년) 선택과목 수강신청 확인서 01반 (261128-2335).docx"
+      // 시각은 누른 순간 한 번만 정해 반별 파일이 모두 같은 값을 씁니다.
+      const now = new Date();
+      const p = (n: number) => String(n).padStart(2, "0");
+      const stamp = `${p(now.getFullYear() % 100)}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`;
+      const nameOf = (scope: string) =>
+        `${cohortLabels(schoolYear)[activeGrade]}(${gradeLabel}) 선택과목 수강신청 확인서${scope ? ` ${scope}` : ""} (${stamp}).docx`;
       // 폴더를 골랐으면 그 폴더에 바로 쓰고, 고를 수 없는 환경이면 브라우저 다운로드로 내려보냅니다.
       const deliver = async (blob: Blob, fileName: string) => {
         if (saveDir) await saveBlobToDirectory(saveDir, blob, fileName);
@@ -118,13 +127,12 @@ export function ConfirmationDownloadModal({
           const [classNum, list] = groups[i];
           setProgress(`${i + 1}/${groups.length}`);
           const blob = await buildConfirmationDocx({ ...base, students: list });
-          await deliver(blob, `${prefix}_${classNum ? `${classNum}반` : "반미지정"}.docx`);
+          await deliver(blob, nameOf(classNum ? `${classNum}반` : "반미지정"));
           if (!saveDir && i < groups.length - 1) await wait(DOWNLOAD_GAP_MS);
         }
       } else {
         const blob = await buildConfirmationDocx({ ...base, students: targets });
-        const scope = allPicked ? "전체" : `${groups.map(([c]) => c).join("·")}반`;
-        await deliver(blob, `${prefix}_${scope}.docx`);
+        await deliver(blob, nameOf(allPicked ? "" : `${groups.map(([c]) => c).join("·")}반`));
       }
       onClose();
     } catch (e) {
@@ -144,7 +152,7 @@ export function ConfirmationDownloadModal({
       >
         <div className="flex justify-between items-center p-4 border-b border-stone-200 bg-stone-100">
           <h3 className="text-lg font-bold text-stone-900 flex items-center gap-2">
-            <FileDown className="w-5 h-5 text-emerald-700" /> {gradeLabel} 수강신청 확인서 다운로드
+            <FileDown className="w-5 h-5 text-emerald-700" /> {cohortLabels(schoolYear)[activeGrade]}({gradeLabel}) 수강신청 확인서 다운로드
           </h3>
           <button onClick={onClose} className="text-stone-400 hover:text-stone-900 transition-colors" aria-label="닫기">
             <X className="w-5 h-5" />
@@ -157,16 +165,7 @@ export function ConfirmationDownloadModal({
             함께 표로 들어가고(학교 지정 과목 제외), 확인 사항과 서명란이 붙습니다.
           </p>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block">
-              <span className="block text-xs font-semibold text-stone-600 mb-1">학년도</span>
-              <input
-                type="number"
-                value={schoolYear}
-                onChange={(e) => setSchoolYear(Number(e.target.value) || schoolYear)}
-                className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500"
-              />
-            </label>
+          <div>
             <label className="block">
               <span className="block text-xs font-semibold text-stone-600 mb-1">서명 날짜</span>
               <input

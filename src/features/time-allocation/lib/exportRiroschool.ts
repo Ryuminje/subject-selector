@@ -25,6 +25,8 @@ export interface RiroschoolResult {
   unassigned: number;
   /** output: "binary" 일 때 엑셀 내용(바이너리 문자열) */
   binary?: string;
+  /** output: "tsv" 일 때 시트 전체를 탭으로 구분한 글자 — 엑셀에 붙여넣으면 내려받은 파일과 같은 표가 된다 */
+  tsv?: string;
 }
 
 export function exportRiroschoolXlsx(
@@ -39,8 +41,10 @@ export function exportRiroschoolXlsx(
     /** "1학기"/"2학기" 처럼 학기를 고르면 그 학기(와 1~2학기 과목)만 남기고 다른 학기 과목 칸은 비운다.
      *  학기마다 같은 타임 문자(A, B…)를 쓰므로, 한 파일에 섞이면 변경 탭이 서로 덮어쓰는 걸 막기 위함. */
     semester?: string;
-    /** "binary" 면 파일을 저장하지 않고 결과에 엑셀 내용(binary)을 담아 돌려준다 */
-    output?: "file" | "binary";
+    /** 학생 순서(ctx.students)와 같은 순서로, 파일의 "학번" 칸에 다시 적을 학번. 없으면 원본 학번 그대로 둔다 */
+    displayIds?: string[];
+    /** "binary" 면 파일을 저장하지 않고 결과에 엑셀 내용(binary)을, "tsv" 면 시트 전체의 탭 구분 글자(tsv)를 담아 돌려준다 */
+    output?: "file" | "binary" | "tsv";
   } = {},
 ): RiroschoolResult {
   const base64 = fileDataUrl.slice(fileDataUrl.indexOf(",") + 1);
@@ -121,6 +125,16 @@ export function exportRiroschoolXlsx(
     const i = studentRowOf.get(cell(row, idCol));
     if (i === undefined) continue;
     sheetRowOf.set(i, r);
+    // 출력 학번을 골랐으면 "학번" 칸만 그 학번으로 바꾼다(찾을 때는 위 grid 의 원본 학번을 썼으므로 서로 바뀌어도 안전)
+    const shownId = opts.displayIds?.[i];
+    if (shownId && shownId !== cell(row, idCol)) {
+      const addr = XLSX.utils.encode_cell({ r, c: idCol });
+      const old = ws[addr];
+      const asNumber = old?.t === "n" && Number.isFinite(Number(shownId));
+      const next = { ...(old ?? {}), t: asNumber ? "n" : "s", v: asNumber ? Number(shownId) : shownId };
+      delete next.w;
+      ws[addr] = next;
+    }
     // 고르지 않은 학기의 과목 칸은 값을 비운다(원본의 선택 표시 1이 남아 변경 탭이 타임 "1"로 읽는 것도 막는다)
     droppedCols.forEach((c) => {
       if (cell(row, c)) ws[XLSX.utils.encode_cell({ r, c })] = { t: "s", v: "" };
@@ -178,6 +192,9 @@ export function exportRiroschoolXlsx(
     ws["!ref"] = XLSX.utils.encode_range({ s: range.s, e: { r: range.e.r, c: c0 - 1 } });
   }
 
+  if (opts.output === "tsv") {
+    return { ...res, tsv: XLSX.utils.sheet_to_csv(ws, { FS: "\t" }) };
+  }
   if (opts.output === "binary") {
     // 파일로 저장하지 않고 엑셀 내용(바이너리 문자열)을 돌려준다 — 선택과목 변경 탭이 업로드한 파일처럼 그대로 받는다
     return { ...res, binary: XLSX.write(wb, { type: "binary", bookType: "xlsx" }) as string };

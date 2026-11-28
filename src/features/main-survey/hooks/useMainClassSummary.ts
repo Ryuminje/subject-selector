@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import * as XLSX from "xlsx-js-style";
 import { normalizeSubjectName } from "./useMainUploads";
+import { useYearData } from "../../year-data/YearDataContext";
+import { cohortLabels } from "../../year-data/lib/gradeLabels";
 import type { DesignatedSubject, GradeKey, ParsedCurriculumSubject, ProcessedStudent, SubjectMap, SubjectStat } from "../../../types";
 
 export interface CategorySummaryRow {
@@ -63,6 +65,7 @@ export function useMainClassSummary(
   parsedCurriculumList: { [key in GradeKey]: ParsedCurriculumSubject[] },
   subjectMap: { [key in GradeKey]: SubjectMap },
 ) {
+  const { workYear } = useYearData();
   const handleExport = () => {
     const dataToExport = processedData[activeGrade];
     if (dataToExport.length === 0) return;
@@ -215,7 +218,12 @@ export function useMainClassSummary(
       XLSX.utils.book_append_sheet(wb, ws, cls);
     });
 
-    XLSX.writeFile(wb, `Subject_Selection_${activeGrade === "pre1" ? "1학년" : activeGrade === "grade1" ? "2학년" : "3학년"}_Processed.xlsx`);
+    // 파일명: "2027학년도 입학생(1학년) 본조사 결과 (261128-2335).xlsx" — 학년은 작업 학년도 기준
+    const gradeNo = activeGrade === "pre1" ? 1 : activeGrade === "grade1" ? 2 : 3;
+    const now = new Date();
+    const p = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${p(now.getFullYear() % 100)}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`;
+    XLSX.writeFile(wb, `${cohortLabels(workYear)[activeGrade]}(${gradeNo}학년) 본조사 결과 (${stamp}).xlsx`);
   };
 
   const handleExportStep5 = () => {

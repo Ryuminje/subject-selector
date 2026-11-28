@@ -35,7 +35,7 @@ export function PreviewStep({
           disabled={activeData.length === 0}
         >
           <Download className="w-4 h-4" />
-          {activeGrade === "pre1" ? "1학년" : activeGrade === "grade1" ? "2학년" : "3학년"} 엑셀 다운로드
+          수요조사 결과 다운로드
         </button>
       </div>
 

@@ -20,6 +20,8 @@ export function exportStudentTimesXlsx(
   sectionLabels?: Map<string, string>,
   /** 진급한 학생의 옛 학번을 맨 오른쪽 "이전학번" 열로 덧붙인다 */
   includeOldId = false,
+  /** 학생 순서(ctx.students)와 같은 순서로, 학번 칸에 적을 학번. 주면 그 학번 기준으로 반·번호를 적고 학번 순으로 정렬한다 */
+  displayIds?: string[],
 ): void {
   const multiSemester = ctx.semesterKeys.length > 1;
   const widthOf = (key: string) => ctx.bySemester[key]?.ownTimes ?? ctx.numTimes;
@@ -46,12 +48,16 @@ export function exportStudentTimesXlsx(
   }
   aoa.push(timeHeader);
 
-  ctx.students.forEach((st, i) => {
+  const order = ctx.students.map((_, i) => i);
+  if (displayIds) order.sort((a, b) => (Number(displayIds[a]) || 0) - (Number(displayIds[b]) || 0));
+  order.forEach((i) => {
+    const st = ctx.students[i];
+    const id = displayIds?.[i] ?? st.id;
     const bySem = studentRowsBySemester(ctx, assign, i, sectionLabels);
     aoa.push([
-      st.no,
-      st.id,
-      classLabel(classKey(st.id)),
+      id === st.id ? st.no : id.slice(-2),
+      id,
+      classLabel(classKey(id)),
       st.name,
       ...ctx.semesterKeys.flatMap((key) => bySem[key]),
       assign.unassigned[i].map((s) => ctx.subjects[s].name).join(", "),

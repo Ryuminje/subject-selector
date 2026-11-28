@@ -26,6 +26,19 @@ export function idGradeChoices(students: RosterStudent[], cohortRoster: YearStud
 }
 
 /**
+ * 엑셀 출력용 — 학생 순서 그대로, 파일에 적을 학번만 돌려줍니다("src" = 처음 불러온 파일의 학번).
+ * 명단에 그 학년 학번이 없는 학생은 지금 학번을 그대로 씁니다. 배정 계산에는 쓰지 않습니다.
+ */
+export function displayIds(students: RosterStudent[], cohortRoster: YearStudent[], which: IdGrade | "src"): string[] {
+  if (which === "src") return students.map((st) => (st.srcId ?? st.id).trim());
+  const byId = indexById(cohortRoster);
+  return students.map((st) => {
+    const id = rowOf(byId, st)?.ids[which];
+    return id ? String(id).trim() : st.id;
+  });
+}
+
+/**
  * 학생들의 학번(과 반·번호)을 grade 학년 학번으로 바꿉니다. grade=null 이면 처음 불러온 학번(srcId)으로 되돌립니다.
  * 명단에 그 학년 학번이 없는 학생은 지금 학번 그대로 둡니다(missing 으로 센다).
  */

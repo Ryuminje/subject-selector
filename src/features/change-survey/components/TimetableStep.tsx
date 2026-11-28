@@ -116,7 +116,7 @@ export function TimetableStep({
               onClick={handleExportTimetable}
               className="flex items-center gap-1 px-3 py-1.5 bg-emerald-500/20 text-emerald-700 hover:bg-emerald-500/30 rounded-lg font-medium text-sm transition-colors border border-emerald-500/30"
             >
-              <Download className="w-4 h-4" /> 엑셀 다운로드
+              <Download className="w-4 h-4" /> 타임별 시간표 엑셀
             </button>
             <button
               onClick={() => confirmClear(`${gradeLabel} 시간표 전체 내용을 지울까요?`)}

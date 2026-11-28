@@ -381,6 +381,7 @@ export function ChangeSurveyTab() {
     electiveChangesArbitrary,
     step6Data,
     { idMode: rosterIdMode, sortMode: rosterSortMode, roster, cohort: workYear - CHANGE_OFFSETS[changeActiveGrade] },
+    SEMESTER_LABEL[semester],
   );
 
   // 타임(구획) 배정 탭의 "선택과목 변경 탭으로 보내기"가 부르는 함수 — 파일을 내려받아 다시 올리지 않고 같은 내용을 바로 받는다.

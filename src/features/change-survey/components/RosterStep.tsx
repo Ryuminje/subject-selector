@@ -67,7 +67,7 @@ export function RosterStep({
             className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
-            엑셀 다운로드
+            타임별 선택과목 출석부
           </button>
           <div className="flex bg-stone-100 p-1 rounded-xl shrink-0">
             <button

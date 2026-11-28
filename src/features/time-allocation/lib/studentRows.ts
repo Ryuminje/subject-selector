@@ -6,7 +6,7 @@
 import type { Assignment, RosterStudent, RosterSubject, SemesterBandInfo } from "../types";
 import type { StudentTimeData } from "../../../types";
 import { semesterKeyOf } from "../types";
-import { bandList, classKey, classLabel } from "./bands";
+import { bandList, classKey } from "./bands";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -85,42 +85,6 @@ export function studentRowsBySemester(
     });
   });
   return out;
-}
-
-/** 학기가 여럿이면 열 이름에 학기를 붙입니다("1학기 A타임") — 하나뿐이면 굳이 안 붙입니다. */
-function timeColumnLabel(ctx: StudentRowsContext, key: string, t: number): string {
-  const label = timeLabel(ctx, t) + "타임";
-  return ctx.semesterKeys.length > 1 ? `${key} ${label}` : label;
-}
-
-/** 엑셀에 붙여넣을 TSV(순번/학번/반/이름 + 학기별 타임열 + 미배정). */
-export function studentsTSV(
-  ctx: StudentRowsContext,
-  assign: Assignment,
-  sectionLabels?: Map<string, string>,
-): string {
-  const header = [
-    "순번",
-    "학번",
-    "반",
-    "이름",
-    ...ctx.semesterKeys.flatMap((key) =>
-      Array.from({ length: ctx.bySemester[key]?.ownTimes ?? ctx.numTimes }, (_, t) => timeColumnLabel(ctx, key, t)),
-    ),
-    "미배정",
-  ].join("\t");
-  const lines = ctx.students.map((st, i) => {
-    const bySem = studentRowsBySemester(ctx, assign, i, sectionLabels);
-    return [
-      st.no,
-      st.id,
-      classLabel(classKey(st.id)),
-      st.name,
-      ...ctx.semesterKeys.flatMap((key) => bySem[key]),
-      assign.unassigned[i].map((s) => ctx.subjects[s].name).join(", "),
-    ].join("\t");
-  });
-  return [header, ...lines].join("\n");
 }
 
 /** 선택과목 변경 탭(TimetableStep)이 입력으로 받는 형태로 변환. 키는 "A타임" 같은 라벨. */
