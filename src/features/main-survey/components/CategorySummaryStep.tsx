@@ -3,12 +3,16 @@
 import { FileText, Download } from "lucide-react";
 import type { CategorySummaryRow } from "../hooks/useMainClassSummary";
 import type { GradeKey } from "../../../types";
+import { TotalClassesField } from "../../year-data/components/TotalClassesField";
+import type { AutoClassCount } from "../../year-data/lib/classCount";
 
 interface CategorySummaryStepProps {
   handleExportCategorySummary: () => void;
   categorySummaryData: CategorySummaryRow[];
   totalClasses: { [key in GradeKey]: number };
   setTotalClasses: React.Dispatch<React.SetStateAction<{ [key in GradeKey]: number }>>;
+  /** 기초자료 학생 명단에서 센 반 수(현 1·2학년 자리). 있는 학년은 입력칸 대신 이 값을 보여 줍니다. */
+  autoClassCounts?: Partial<Record<GradeKey, AutoClassCount>>;
   setManualClassCounts: React.Dispatch<React.SetStateAction<{ [subjectKey: string]: number }>>;
   headTeacherCategoryInput: string;
   setHeadTeacherCategoryInput: (value: string) => void;
@@ -28,6 +32,7 @@ export function CategorySummaryStep({
   categorySummaryData,
   totalClasses,
   setTotalClasses,
+  autoClassCounts = {},
   setManualClassCounts,
   headTeacherCategoryInput,
   setHeadTeacherCategoryInput,
@@ -63,27 +68,19 @@ export function CategorySummaryStep({
           </button>
         </div>
         <div className="flex gap-4 bg-stone-100 p-3 rounded-xl border border-stone-300">
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-stone-600">1학년 전체 반:</span>
-            <input type="number" className="w-16 bg-white border border-stone-300 rounded px-2 py-1 text-center text-sm text-stone-800" value={totalClasses.pre1 || ""} onChange={e => {
-              setTotalClasses(p => ({ ...p, pre1: Number(e.target.value) || 0 }));
-              setManualClassCounts(p => { const next = { ...p }; Object.keys(next).forEach(k => { if (k.startsWith("1_") && !k.endsWith("_split")) delete next[k]; }); return next; });
-            }} />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-stone-600">2학년 전체 반:</span>
-            <input type="number" className="w-16 bg-white border border-stone-300 rounded px-2 py-1 text-center text-sm text-stone-800" value={totalClasses.grade1 || ""} onChange={e => {
-              setTotalClasses(p => ({ ...p, grade1: Number(e.target.value) || 0 }));
-              setManualClassCounts(p => { const next = { ...p }; Object.keys(next).forEach(k => { if (k.startsWith("2_") && !k.endsWith("_split")) delete next[k]; }); return next; });
-            }} />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-stone-600">3학년 전체 반:</span>
-            <input type="number" className="w-16 bg-white border border-stone-300 rounded px-2 py-1 text-center text-sm text-stone-800" value={totalClasses.grade2 || ""} onChange={e => {
-              setTotalClasses(p => ({ ...p, grade2: Number(e.target.value) || 0 }));
-              setManualClassCounts(p => { const next = { ...p }; Object.keys(next).forEach(k => { if (k.startsWith("3_") && !k.endsWith("_split")) delete next[k]; }); return next; });
-            }} />
-          </div>
+          {/* 현 1·2학년 자리는 기초자료 학생 명단에서 자동으로 세고, 예비 1학년(1학년)만 직접 입력합니다 */}
+          {([["pre1", "1학년", "1_"], ["grade1", "2학년", "2_"], ["grade2", "3학년", "3_"]] as const).map(([g, label, prefix]) => (
+            <TotalClassesField
+              key={g}
+              label={`${label} 전체 반:`}
+              value={totalClasses[g]}
+              auto={autoClassCounts[g]}
+              onChange={n => {
+                setTotalClasses(p => ({ ...p, [g]: n }));
+                setManualClassCounts(p => { const next = { ...p }; Object.keys(next).forEach(k => { if (k.startsWith(prefix) && !k.endsWith("_split")) delete next[k]; }); return next; });
+              }}
+            />
+          ))}
         </div>
         <div className="flex gap-2 bg-rose-50 p-3 rounded-xl border border-rose-200 items-center mt-4 md:mt-0">
           <span className="text-sm text-rose-700 font-medium">수석교사 감축 시수:</span>

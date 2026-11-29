@@ -7,6 +7,7 @@ import { useDemandUploads } from "../../features/demand-survey/hooks/useDemandUp
 import { useDemandClassSummary } from "../../features/demand-survey/hooks/useDemandClassSummary";
 import { BaseDataNotice } from "../../features/year-data/components/BaseDataNotice";
 import { useYearData } from "../../features/year-data/YearDataContext";
+import { useEffectiveTotalClasses } from "../../features/year-data/useEffectiveTotalClasses";
 import { useCohortState, usePrefixedCohortMap } from "../../features/year-data/useCohortState";
 import { GRADE_OFFSETS, KEY_PREFIX_BY_GRADE, KEY_PREFIX_BY_LABEL } from "../../features/year-data/lib/cohortStore";
 import { excludedIdSet, fileStudentsFromRows } from "../../features/year-data/lib/roster";
@@ -156,6 +157,9 @@ export function DemandSurveyTab() {
 
   const activeData = processedData[activeGrade];
 
+  // 시수 정리의 학년별 전체 반: 현 1·2학년 자리는 기초자료 학생 명단의 학번에서 자동으로 세고, 예비 1학년만 직접 입력한 값(totalClasses)을 쓴다
+  const { effective: effectiveTotalClasses, auto: autoClassCounts } = useEffectiveTotalClasses(totalClasses);
+
   const {
     handleExport,
     handleExportStep5,
@@ -169,7 +173,7 @@ export function DemandSurveyTab() {
     manualStep5Classes,
     designatedSubjects,
     manualClassCounts,
-    totalClasses,
+    effectiveTotalClasses,
     teacherCounts,
     headTeacherReductions,
     parsedCurriculumList,
@@ -276,8 +280,9 @@ export function DemandSurveyTab() {
                     <CategorySummaryStep
                       handleExportCategorySummary={handleExportCategorySummary}
                       categorySummaryData={categorySummaryData}
-                      totalClasses={totalClasses}
+                      totalClasses={effectiveTotalClasses}
                       setTotalClasses={setTotalClasses}
+                      autoClassCounts={autoClassCounts}
                       setManualClassCounts={setManualClassCounts}
                       headTeacherCategoryInput={headTeacherCategoryInput}
                       setHeadTeacherCategoryInput={setHeadTeacherCategoryInput}

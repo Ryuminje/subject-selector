@@ -8,6 +8,7 @@ import { useMainClassSummary } from "../../features/main-survey/hooks/useMainCla
 import { BaseDataNotice } from "../../features/year-data/components/BaseDataNotice";
 import { AddStudentModal } from "../../features/main-survey/components/AddStudentModal";
 import { useYearData } from "../../features/year-data/YearDataContext";
+import { useEffectiveTotalClasses } from "../../features/year-data/useEffectiveTotalClasses";
 import { useCohortState, usePrefixedCohortMap } from "../../features/year-data/useCohortState";
 import { GRADE_OFFSETS, KEY_PREFIX_BY_GRADE, KEY_PREFIX_BY_LABEL, roundKeyOfGradeKey } from "../../features/year-data/lib/cohortStore";
 import { DemandCarryOver } from "../../features/main-survey/components/DemandCarryOver";
@@ -67,6 +68,9 @@ export function MainSurveyTab() {
     handleRemovePrevHistoryFile,
     previousRoundsPreview, previousRoundsDescription, importPreviousRounds,
   } = useMainUploads(activeGrade, parsedCurriculumList, subjectMap, hierarchyRules, excludedIds);
+
+  // 시수 정리의 학년별 전체 반: 현 1·2학년 자리는 기초자료 학생 명단의 학번에서 자동으로 세고, 예비 1학년만 직접 입력한 값(totalClasses)을 쓴다
+  const { effective: effectiveTotalClasses, auto: autoClassCounts } = useEffectiveTotalClasses(totalClasses);
 
   // 학년 자리별 값은 입학년도 기준으로 보관(작업 학년도를 바꿔도 입학년도를 따라감)
   const [standardClassSize, setStandardClassSize] = useCohortState<GradeKey, number>("main.standardClassSize", GRADE_OFFSETS, 25);
@@ -203,7 +207,7 @@ export function MainSurveyTab() {
     manualStep5Classes,
     designatedSubjects,
     manualClassCounts,
-    totalClasses,
+    effectiveTotalClasses,
     teacherCounts,
     headTeacherReductions,
     parsedCurriculumList,
@@ -333,8 +337,9 @@ export function MainSurveyTab() {
                     <CategorySummaryStep
                       handleExportCategorySummary={handleExportCategorySummary}
                       categorySummaryData={categorySummaryData}
-                      totalClasses={totalClasses}
+                      totalClasses={effectiveTotalClasses}
                       setTotalClasses={setTotalClasses}
+                      autoClassCounts={autoClassCounts}
                       setManualClassCounts={setManualClassCounts}
                       headTeacherCategoryInput={headTeacherCategoryInput}
                       setHeadTeacherCategoryInput={setHeadTeacherCategoryInput}
