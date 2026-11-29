@@ -184,6 +184,7 @@ export interface TimeAllocationApi {
   // 공통과목 (학기별)
   setCommonOn: (key: string, v: boolean) => void;
   setCommonHours: (key: string, n: number) => void;
+  setCommonJoiner: (key: string, joiner: string) => void;
   updateCommonSubject: (key: string, i: number, patch: Partial<CommonSubject>) => void;
   addCommonSubject: (key: string) => void;
   removeCommonSubject: (key: string, i: number) => void;
@@ -776,6 +777,11 @@ export function useTimeAllocation(): TimeAllocationApi {
     },
     [state.confirmed, applySemesterCommon, err],
   );
+  // 이름 표기만 바꾸므로 확정 상태에서도 허용(배정에는 영향 없음)
+  const setCommonJoiner = useCallback(
+    (key: string, joiner: string) => applySemesterCommon(key, (s) => ({ ...s, common: { ...s.common, joiner } })),
+    [applySemesterCommon],
+  );
   const updateCommonSubject = useCallback(
     (key: string, i: number, p: Partial<CommonSubject>) => {
       if (state.confirmed) return err("확정 상태입니다.");
@@ -876,6 +882,7 @@ export function useTimeAllocation(): TimeAllocationApi {
     setConfirmed,
     setCommonOn,
     setCommonHours,
+    setCommonJoiner,
     updateCommonSubject,
     addCommonSubject,
     removeCommonSubject,

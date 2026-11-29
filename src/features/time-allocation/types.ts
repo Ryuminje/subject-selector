@@ -58,6 +58,8 @@ export interface CommonConfig {
   on: boolean;
   hours: number; // 타임 1개의 시수
   subjects: CommonSubject[];
+  /** 한 구획의 과목 이름을 이을 문자열(없으면 " + "). 화면·엑셀·복사·변경 탭 전달 모두 이 값으로 적습니다. */
+  joiner?: string;
 }
 
 export type TimeAllocSource = "paste" | "main";

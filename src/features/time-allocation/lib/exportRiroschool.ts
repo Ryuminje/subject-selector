@@ -6,7 +6,7 @@
 import * as XLSX from "xlsx-js-style";
 import type { Assignment } from "../types";
 import { timeLabel, type StudentRowsContext } from "./studentRows";
-import { bandList, classKey } from "./bands";
+import { bandList, bandName, classKey } from "./bands";
 
 /** 과목 매트릭스 시작 열 — 본조사 업로드 파서(useMainUploads.ts)와 같은 가정입니다. */
 const SUBJECT_MATRIX_START_COL = 7;
@@ -172,7 +172,7 @@ export function exportRiroschoolXlsx(
       const info = ctx.bySemester[key];
       if (!info?.common.on || !keepSemester(key)) return;
       bandList(info.common).forEach((b, bi) => {
-        const label = b.subjects.map((s) => s.name).join(" + ");
+        const label = bandName(info.common, b);
         if (multiRow) {
           put(headerRow, c0, `공통과목 ${key}`);
           put(headerRow + 1, c0, label);

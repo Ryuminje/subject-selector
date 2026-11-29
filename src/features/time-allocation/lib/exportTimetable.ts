@@ -3,7 +3,7 @@
 
 import * as XLSX from "xlsx-js-style";
 import type { RoomPin, RosterSubject, SemesterBandInfo } from "../types";
-import { bandList } from "./bands";
+import { bandList, bandName } from "./bands";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -190,7 +190,7 @@ export function buildTimetableEntries(
       bandList(info.common).forEach((b, bi) => {
         const count = new Map<number, number>();
         Object.values(info.bandTimes[bi] ?? {}).forEach((t) => count.set(t, (count.get(t) ?? 0) + 1));
-        const name = b.subjects.map((s) => s.name).join(" + ");
+        const name = bandName(info.common, b);
         if (count.size) entries.push({ key: `구획|${key}|${name}`, name, kind: "band", count, lanes: Math.max(...count.values()) });
       });
     });

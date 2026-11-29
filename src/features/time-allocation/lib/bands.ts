@@ -40,6 +40,10 @@ export function bandList(common: CommonConfig): Band[] {
     });
 }
 
+/** 구획 이름 = 구획 안 과목 이름을 common.joiner(기본 " + ")로 이은 것. 화면·엑셀·복사 모두 이걸로 적습니다. */
+export const bandName = (common: Pick<CommonConfig, "joiner">, b: Band): string =>
+  b.subjects.map((s) => s.name).join(common.joiner ?? " + ");
+
 /** 학점 합이 타임 시수를 넘지 않도록 과목을 구획에 다시 채웁니다(큰 학점부터 first-fit). 새 CommonConfig 를 돌려줍니다. */
 export function autoPackBands(common: CommonConfig): CommonConfig {
   const H = Math.max(1, common.hours);

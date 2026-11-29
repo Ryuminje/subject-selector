@@ -6,7 +6,7 @@
 import type { Assignment, RosterStudent, RosterSubject, SemesterBandInfo } from "../types";
 import type { StudentTimeData } from "../../../types";
 import { semesterKeyOf } from "../types";
-import { bandList, classKey } from "./bands";
+import { bandList, bandName, classKey } from "./bands";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -43,7 +43,7 @@ export function studentRow(ctx: StudentRowsContext, assign: Assignment, i: numbe
     if (!info.common.on) return;
     bandList(info.common).forEach((b, bi) => {
       const t = (info.bandTimes[bi] || {})[k];
-      if (t !== undefined) byT[t] = b.subjects.map((s) => s.name).join(" + ");
+      if (t !== undefined) byT[t] = bandName(info.common, b);
     });
   });
   return byT;
@@ -81,7 +81,7 @@ export function studentRowsBySemester(
     bandList(info.common).forEach((b, bi) => {
       const t = (info.bandTimes[bi] || {})[k];
       const row = out[key];
-      if (t !== undefined && row && t < row.length) row[t] = b.subjects.map((s) => s.name).join(" + ");
+      if (t !== undefined && row && t < row.length) row[t] = bandName(info.common, b);
     });
   });
   return out;

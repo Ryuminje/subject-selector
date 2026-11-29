@@ -45,6 +45,19 @@ export function CommonSubjectEditor({ api, semesterKey }: Props) {
           />
           시수
         </label>
+        <label
+          className="inline-flex items-center gap-1.5 text-sm text-stone-700"
+          title="한 구획에 과목이 둘 이상일 때 이름을 이을 문자. 화면·엑셀·복사·변경 탭 전달에 모두 적용됩니다."
+        >
+          과목 이름 연결
+          <input
+            type="text"
+            value={common.joiner ?? " + "}
+            disabled={!common.on}
+            onChange={(e) => api.setCommonJoiner(semesterKey, e.target.value)}
+            className="w-16 px-2 py-1 border border-stone-200 rounded-lg text-sm text-center whitespace-pre"
+          />
+        </label>
         <button
           onClick={() => api.addCommonSubject(semesterKey)}
           disabled={disabled || !common.on}
