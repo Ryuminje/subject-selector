@@ -38,6 +38,8 @@ export function StudentRosterStep() {
   const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [cohortFilter, setCohortFilter] = useState<number | "all">("all");
   const [statusFilter, setStatusFilter] = useState<StudentStatus | "all">("all");
+  // 반 보기 — 입학년도 버튼을 눌렀을 때만 쓴다(입학년도를 바꾸면 "전체"로 돌아감)
+  const [classFilter, setClassFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [tf, setTf] = useState({ name: "", oldId: "", newId: "" });
 
@@ -86,14 +88,33 @@ export function StudentRosterStep() {
   };
 
   const firstId = (s: { ids: { 1?: string; 2?: string; 3?: string } }) => s.ids[1] ?? s.ids[2] ?? s.ids[3] ?? "";
+  // 학생의 반 — 올해 학번(입학년도로 본 지금 학년)에서 읽고, 그 학번이 없으면 있는 학번 중 가장 높은 학년 것으로 읽는다.
+  // 학번 = 학년(1) + 반(1~2) + 번호(2)
+  const classOf = (s: { cohort: number; ids: { 1?: string; 2?: string; 3?: string } }) => {
+    const g = Math.min(3, Math.max(1, currentGradeOfCohort(s.cohort, workYear))) as 1 | 2 | 3;
+    const id = s.ids[g] ?? s.ids[3] ?? s.ids[2] ?? s.ids[1];
+    return id ? String(Number(id.trim().slice(1, -2)) || "") : "";
+  };
+  const classOptions = useMemo(() => {
+    if (cohortFilter === "all") return [];
+    const count = new Map<string, number>();
+    roster.filter((s) => s.cohort === cohortFilter).forEach((s) => {
+      const c = classOf(s);
+      if (c) count.set(c, (count.get(c) ?? 0) + 1);
+    });
+    return [...count.entries()].sort((a, b) => Number(a[0]) - Number(b[0]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roster, cohortFilter, workYear]);
   const shown = roster
     .filter((s) => (cohortFilter === "all" || s.cohort === cohortFilter) && (statusFilter === "all" || s.status === statusFilter))
+    .filter((s) => cohortFilter === "all" || classFilter === "all" || classOf(s) === classFilter)
     .filter((s) => {
       const q = query.trim();
       return !q || s.name.includes(q) || Object.values(s.ids).some((id) => id?.includes(q));
     })
     .sort((a, b) => b.cohort - a.cohort || firstId(a).localeCompare(firstId(b)));
   const LIMIT = 500;
+  const showTable = cohortFilter !== "all" || query.trim() !== "";
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -172,7 +193,10 @@ export function StudentRosterStep() {
             {summary.map((c) => (
               <button
                 key={c.cohort}
-                onClick={() => setCohortFilter(cohortFilter === c.cohort ? "all" : c.cohort)}
+                onClick={() => {
+                  setCohortFilter(cohortFilter === c.cohort ? "all" : c.cohort);
+                  setClassFilter("all");
+                }}
                 className={`px-3 py-1 rounded-lg border ${cohortFilter === c.cohort ? "bg-emerald-600 text-white border-emerald-600" : "bg-white text-stone-700 border-stone-300 hover:bg-stone-100"}`}
               >
                 {c.cohort}학년도 입학생 · {gradeLabel(c.cohort, workYear)} · {c.active}명
@@ -181,6 +205,19 @@ export function StudentRosterStep() {
               </button>
             ))}
             <div className="ml-auto flex flex-wrap items-center gap-2">
+              {classOptions.length > 0 && (
+                <select
+                  value={classFilter}
+                  onChange={(e) => setClassFilter(e.target.value)}
+                  title="올해 학번 기준 반입니다"
+                  className="px-2 py-1 border border-stone-300 rounded-lg bg-white"
+                >
+                  <option value="all">반: 전체</option>
+                  {classOptions.map(([c, n]) => (
+                    <option key={c} value={c}>{c}반 ({n}명)</option>
+                  ))}
+                </select>
+              )}
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as StudentStatus | "all")}
@@ -205,6 +242,10 @@ export function StudentRosterStep() {
               </button>
             </div>
           </div>
+          {/* 입학년도 버튼을 누르거나 검색어를 넣었을 때만 학생 표를 보여 줍니다(전교생을 한꺼번에 늘어놓지 않음) */}
+          {!showTable ? (
+            <div className="px-4 py-3 text-xs text-stone-500">입학년도 버튼을 누르면 그 학생들의 명단이 아래에 나타납니다. 이름·학번을 검색해도 찾아 볼 수 있습니다.</div>
+          ) : (
           <div className="max-h-[60vh] overflow-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-stone-100 text-stone-600 sticky top-0">
@@ -254,6 +295,7 @@ export function StudentRosterStep() {
               {shown.length}명 중 {Math.min(shown.length, LIMIT)}명 표시{shown.length > LIMIT ? " — 필터나 검색으로 좁혀 보세요." : ""}
             </div>
           </div>
+          )}
         </div>
       )}
     </div>
