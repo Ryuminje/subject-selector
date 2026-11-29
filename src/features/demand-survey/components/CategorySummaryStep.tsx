@@ -115,54 +115,54 @@ export function CategorySummaryStep({
           )}
         </div>
       </div>
-      <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-sm overflow-x-auto">
+      <div className="bg-stone-100 rounded-2xl border border-stone-300 overflow-hidden shadow-inner overflow-x-auto">
         <table className="w-full text-sm text-left text-stone-600">
-          <thead className="text-xs text-stone-500 bg-stone-100 sticky top-0 uppercase z-10 border-b border-stone-200">
+          <thead className="text-xs text-stone-600 bg-stone-100 sticky top-0 uppercase z-10 border-b border-stone-300">
             <tr>
-              <th rowSpan={2} className="px-4 py-3 text-center border-r border-stone-200">교과</th>
-              <th rowSpan={2} className="px-4 py-3 text-center border-r border-stone-200">교사 수</th>
-              <th colSpan={7} className="px-4 py-3 text-center border-r border-stone-200 border-b border-stone-200">1학기</th>
-              <th colSpan={7} className="px-4 py-3 text-center border-r border-stone-200 border-b border-stone-200">2학기</th>
-              <th rowSpan={2} className="px-4 py-3 text-center border-r border-stone-200">교과별<br />1년 시수</th>
+              <th rowSpan={2} className="px-4 py-3 text-center border-r border-stone-300">교과</th>
+              <th rowSpan={2} className="px-4 py-3 text-center border-r border-stone-300">교사 수</th>
+              <th colSpan={7} className="px-4 py-3 text-center border-r border-stone-300 border-b border-stone-300">1학기</th>
+              <th colSpan={7} className="px-4 py-3 text-center border-r border-stone-300 border-b border-stone-300">2학기</th>
+              <th rowSpan={2} className="px-4 py-3 text-center border-r border-stone-300">교과별<br />1년 시수</th>
               <th rowSpan={2} className="px-4 py-3 text-center">교과별<br />1년 평균<br />(학기당 평균)</th>
             </tr>
             <tr>
-              <th className="px-4 py-2 text-center border-r border-stone-200">학년</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">과목명</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">운영학점</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">개설반</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">과목별 시수</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">교과별 총 시수</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">교과별 평균시수</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">학년</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">과목명</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">운영학점</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">개설반</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">과목별 시수</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">교과별 총 시수</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">교과별 평균시수</th>
 
-              <th className="px-4 py-2 text-center border-r border-stone-200">학년</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">과목명</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">운영학점</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">개설반</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">과목별 시수</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">교과별 총 시수</th>
-              <th className="px-4 py-2 text-center border-r border-stone-200">교과별 평균시수</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">학년</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">과목명</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">운영학점</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">개설반</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">과목별 시수</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">교과별 총 시수</th>
+              <th className="px-4 py-2 text-center border-r border-stone-300">교과별 평균시수</th>
             </tr>
           </thead>
           <tbody className="">
             {categorySummaryData.length > 0 ? (
               categorySummaryData.map((row, idx) => {
-                const bg1 = row.sem1 ? (row.sem1.isElective ? "bg-sky-50" : "bg-emerald-50") : "";
-                const bg2 = row.sem2 ? (row.sem2.isElective ? "bg-sky-50" : "bg-emerald-50") : "";
+                const bg1 = row.sem1 ? (row.sem1.isElective ? "bg-amber-50" : "bg-emerald-500/10") : "";
+                const bg2 = row.sem2 ? (row.sem2.isElective ? "bg-amber-50" : "bg-emerald-500/10") : "";
                 return (
-                  <tr key={`${row.category}-${idx}`} className={`hover:bg-stone-50 transition-colors border-b border-stone-200 ${row.isFirstRow ? 'border-t-2 border-t-stone-300' : ''}`}>
+                  <tr key={`${row.category}-${idx}`} className={`hover:bg-stone-100 transition-colors border-b border-stone-300 ${row.isFirstRow ? 'border-t-2 border-t-slate-600/80' : ''}`}>
                     {row.isFirstRow && (
-                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-200 font-medium text-stone-800 align-middle">
+                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-300 font-medium align-middle">
                         {row.category}
                       </td>
                     )}
                     {row.isFirstRow && (
-                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-200 text-stone-600 align-middle">
+                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-300 text-stone-600 align-middle">
                         {editingTeachers[row.category] ? (
                           <input
                             type="number"
                             autoFocus
-                            className="w-16 bg-white border border-stone-300 rounded px-2 py-1 text-center text-stone-800"
+                            className="w-16 bg-stone-100 border border-stone-300 rounded px-2 py-1 text-center text-stone-800"
                             value={teacherCounts[row.category] || ""}
                             onChange={(e) => setTeacherCounts(p => ({ ...p, [row.category]: Number(e.target.value) || 0 }))}
                             onKeyDown={e => { if (e.key === 'Enter') setEditingTeachers(p => ({ ...p, [row.category]: false })) }}
@@ -178,10 +178,10 @@ export function CategorySummaryStep({
                     )}
 
                     {/* 1학기 */}
-                    <td className={`px-4 py-3 text-center border-r border-stone-200 text-stone-600 ${bg1}`}>{row.sem1?.gradeLabel || ""}</td>
-                    <td className={`px-4 py-3 text-center border-r border-stone-200 text-stone-800 ${bg1}`}>{row.sem1?.subject || ""}</td>
-                    <td className={`px-4 py-3 text-center border-r border-stone-200 text-stone-600 ${bg1}`}>{row.sem1?.credits || ""}</td>
-                    <td className={`px-4 py-3 text-center border-r border-stone-200 text-stone-600 ${bg1}`}>
+                    <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg1}`}>{row.sem1?.gradeLabel || ""}</td>
+                    <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-800 ${bg1}`}>{row.sem1?.subject || ""}</td>
+                    <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg1}`}>{row.sem1?.credits || ""}</td>
+                    <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg1}`}>
                       {row.sem1 ? (() => {
                         const key = `${row.sem1.gradeLabel}_${row.sem1.subject}_1${row.sem1.isSplit ? '_split' : ''}`;
                         const displayVal = manualClassCounts[key] !== undefined ? manualClassCounts[key] : row.sem1.classCount;
@@ -191,7 +191,7 @@ export function CategorySummaryStep({
                             <input
                               type="number"
                               autoFocus
-                              className="w-16 bg-white border border-stone-300 rounded px-2 py-1 text-center text-stone-800"
+                              className="w-16 bg-stone-100 border border-stone-300 rounded px-2 py-1 text-center text-stone-800"
                               value={manualClassCounts[key] !== undefined ? manualClassCounts[key] : ""}
                               onChange={(e) => setManualClassCounts(p => ({ ...p, [key]: Number(e.target.value) || 0 }))}
                               onKeyDown={e => { if (e.key === 'Enter') setEditingClasses(p => ({ ...p, [key]: false })) }}
@@ -208,13 +208,13 @@ export function CategorySummaryStep({
                         }
                       })() : ""}
                     </td>
-                    <td className={`px-4 py-3 text-center border-r border-stone-200 text-stone-600 ${bg1}`}>{row.sem1?.subjectHours !== undefined ? row.sem1.subjectHours : ""}</td>
+                    <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg1}`}>{row.sem1?.subjectHours !== undefined ? row.sem1.subjectHours : ""}</td>
                     {row.isFirstRow && (
-                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-200 text-stone-700 font-semibold align-middle">
+                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-300 text-stone-600 font-semibold align-middle">
                         {row.reduction > 0 ? (
                           <div className="flex flex-col items-center">
                             <span>{row.sem1Total}</span>
-                            <span className="text-[10px] text-rose-600 font-normal opacity-80 mt-1">({row.sem1TotalOriginal}-{row.reduction})</span>
+                            <span className="text-[10px] text-rose-700 font-normal opacity-80 mt-1">({row.sem1TotalOriginal}-{row.reduction})</span>
                           </div>
                         ) : (
                           row.sem1Total || 0
@@ -222,16 +222,16 @@ export function CategorySummaryStep({
                       </td>
                     )}
                     {row.isFirstRow && (
-                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-200 text-amber-600 font-semibold align-middle">
+                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-300 text-amber-700 font-semibold align-middle">
                         {row.sem1Avg}
                       </td>
                     )}
 
                     {/* 2학기 */}
-                    <td className={`px-4 py-3 text-center border-r border-stone-200 text-stone-600 ${bg2}`}>{row.sem2?.gradeLabel || ""}</td>
-                    <td className={`px-4 py-3 text-center border-r border-stone-200 text-stone-800 ${bg2}`}>{row.sem2?.subject || ""}</td>
-                    <td className={`px-4 py-3 text-center border-r border-stone-200 text-stone-600 ${bg2}`}>{row.sem2?.credits || ""}</td>
-                    <td className={`px-4 py-3 text-center border-r border-stone-200 text-stone-600 ${bg2}`}>
+                    <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg2}`}>{row.sem2?.gradeLabel || ""}</td>
+                    <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-800 ${bg2}`}>{row.sem2?.subject || ""}</td>
+                    <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg2}`}>{row.sem2?.credits || ""}</td>
+                    <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg2}`}>
                       {row.sem2 ? (() => {
                         const key = `${row.sem2.gradeLabel}_${row.sem2.subject}_2${row.sem2.isSplit ? '_split' : ''}`;
                         const displayVal = manualClassCounts[key] !== undefined ? manualClassCounts[key] : row.sem2.classCount;
@@ -241,7 +241,7 @@ export function CategorySummaryStep({
                             <input
                               type="number"
                               autoFocus
-                              className="w-16 bg-white border border-stone-300 rounded px-2 py-1 text-center text-stone-800"
+                              className="w-16 bg-stone-100 border border-stone-300 rounded px-2 py-1 text-center text-stone-800"
                               value={manualClassCounts[key] !== undefined ? manualClassCounts[key] : ""}
                               onChange={(e) => setManualClassCounts(p => ({ ...p, [key]: Number(e.target.value) || 0 }))}
                               onKeyDown={e => { if (e.key === 'Enter') setEditingClasses(p => ({ ...p, [key]: false })) }}
@@ -258,13 +258,13 @@ export function CategorySummaryStep({
                         }
                       })() : ""}
                     </td>
-                    <td className={`px-4 py-3 text-center border-r border-stone-200 text-stone-600 ${bg2}`}>{row.sem2?.subjectHours !== undefined ? row.sem2.subjectHours : ""}</td>
+                    <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg2}`}>{row.sem2?.subjectHours !== undefined ? row.sem2.subjectHours : ""}</td>
                     {row.isFirstRow && (
-                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-200 text-stone-700 font-semibold align-middle">
+                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-300 text-stone-600 font-semibold align-middle">
                         {row.reduction > 0 ? (
                           <div className="flex flex-col items-center">
                             <span>{row.sem2Total}</span>
-                            <span className="text-[10px] text-rose-600 font-normal opacity-80 mt-1">({row.sem2TotalOriginal}-{row.reduction})</span>
+                            <span className="text-[10px] text-rose-700 font-normal opacity-80 mt-1">({row.sem2TotalOriginal}-{row.reduction})</span>
                           </div>
                         ) : (
                           row.sem2Total || 0
@@ -272,19 +272,19 @@ export function CategorySummaryStep({
                       </td>
                     )}
                     {row.isFirstRow && (
-                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-200 text-amber-600 font-semibold align-middle">
+                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-300 text-amber-700 font-semibold align-middle">
                         {row.sem2Avg}
                       </td>
                     )}
 
                     {/* 1년 시수 및 1년 평균 */}
                     {row.isFirstRow && (
-                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-200 text-emerald-600 font-bold align-middle">
+                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-300 text-emerald-700 font-bold align-middle">
                         {row.yearTotal || 0}
                       </td>
                     )}
                     {row.isFirstRow && (
-                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center text-emerald-600 font-bold align-middle">
+                      <td rowSpan={row.rowSpan} className="px-4 py-3 text-center text-emerald-700 font-bold align-middle">
                         {row.yearAvg}
                       </td>
                     )}
@@ -293,21 +293,21 @@ export function CategorySummaryStep({
               })
             ) : (
               <tr>
-                <td colSpan={18} className="px-4 py-8 text-center text-stone-400">
+                <td colSpan={18} className="px-4 py-8 text-center text-stone-600">
                   데이터가 없습니다. 「기초자료」 탭에서 교육과정 편성표를 입력해 주세요.
                 </td>
               </tr>
             )}
             {categorySummaryData.length > 0 && (
-              <tr className="bg-amber-50 font-bold border-t-2 border-amber-200 hover:bg-amber-100/70 transition-colors">
-                <td colSpan={6} className="px-4 py-4 text-center border-r border-stone-200 text-amber-700">총계</td>
-                <td className="px-4 py-4 text-center border-r border-stone-200 text-amber-700">{totalSem1Hours}</td>
-                <td className="px-4 py-4 text-center border-r border-stone-200 text-amber-700">{totalSem1Hours}</td>
-                <td colSpan={5} className="px-4 py-4 border-r border-stone-200"></td>
-                <td className="px-4 py-4 text-center border-r border-stone-200 text-amber-700">{totalSem2Hours}</td>
-                <td className="px-4 py-4 text-center border-r border-stone-200 text-amber-700">{totalSem2Hours}</td>
-                <td className="px-4 py-4 border-r border-stone-200"></td>
-                <td className="px-4 py-4 text-center border-r border-stone-200 text-emerald-700 font-extrabold">{totalYearHours}</td>
+              <tr className="bg-amber-100 font-bold border-t-2 border-stone-300 hover:bg-indigo-900/60 transition-colors">
+                <td colSpan={6} className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">총계</td>
+                <td className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">{totalSem1Hours}</td>
+                <td className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">{totalSem1Hours}</td>
+                <td colSpan={5} className="px-4 py-4 border-r border-stone-300"></td>
+                <td className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">{totalSem2Hours}</td>
+                <td className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">{totalSem2Hours}</td>
+                <td className="px-4 py-4 border-r border-stone-300"></td>
+                <td className="px-4 py-4 text-center border-r border-stone-300 text-emerald-700 font-extrabold">{totalYearHours}</td>
                 <td className="px-4 py-4 text-center text-emerald-700 font-extrabold"></td>
               </tr>
             )}
