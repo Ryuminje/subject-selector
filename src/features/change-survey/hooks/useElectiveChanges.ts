@@ -104,61 +104,86 @@ export function useElectiveChanges(
       vSchedules[s.id] = { ...(gradeConfirmedSchedules[s.id] ?? s.timeSlotMap) };
     });
 
-    const computeSizes = (schedules: Record<string, Record<string, string>>) => {
-      const sizes: Record<string, number> = {};
-      Object.entries(schedules).forEach(([sId, sched]) => {
-         Object.entries(sched).forEach(([slot, subj]) => {
-            const key = slot + "::" + normalizeSubject(subj);
-            sizes[key] = (sizes[key] || 0) + 1;
-         });
-      });
-      return sizes;
-    };
-
-    const getSubjectStats = (sizes: Record<string, number>) => {
-       const subjTotal: Record<string, number> = {};
-       const subjSlots: Record<string, Set<string>> = {};
-
-       Object.keys(sizes).forEach(key => {
-          const [slot, subj] = key.split('::');
-          subjTotal[subj] = (subjTotal[subj] || 0) + sizes[key];
-          if (!subjSlots[subj]) subjSlots[subj] = new Set();
-          subjSlots[subj].add(slot);
+    // 인원은 "반(칸)" 단위로 센다. 같은 타임에 같은 과목이 여러 칸(현대사회와 윤리1·윤리2)으로 열려 있으면
+    // 타임 단위로 합쳐 세면 반이 둘인 타임이 항상 "너무 크다"고 오판한다(과목명 끝 숫자를 떼는 정규화는 그대로).
+    // 목표 인원 = 과목 총원 ÷ 그 과목이 열린 전체 반 수. 분반 번호가 있는 학생은 원래 반을 유지하고
+    // (변경 후 명단과 같은 규칙), 바뀌어 들어온 학생은 인원이 적은 반으로 들어간다고 보고 계산한다.
+    type Unit = { w: number; sec: number[]; pool: number };
+    const wOf: Record<string, number> = {}; // "타임::과목" → 그 타임에 열린 반 수
+    const subjW: Record<string, number> = {}; // 과목 → 전체 반 수
+    gradeTimeSlots.forEach(slot => {
+       gradeCols.forEach(col => {
+          const subj = gradeTimetable[slot]?.[col]?.subject?.trim();
+          if (!subj) return;
+          const ns = normalizeSubject(subj);
+          wOf[slot + "::" + ns] = (wOf[slot + "::" + ns] || 0) + 1;
+          subjW[ns] = (subjW[ns] || 0) + 1;
        });
+    });
 
-       const ideal: Record<string, number> = {};
-       Object.keys(subjTotal).forEach(subj => {
-          ideal[subj] = subjTotal[subj] / subjSlots[subj].size;
-       });
-       return ideal;
+    const units: Record<string, Unit> = {};
+    const unitOf = (key: string): Unit => {
+       if (!units[key]) {
+          const w = Math.max(1, wOf[key] || 1);
+          units[key] = { w, sec: new Array(w).fill(0), pool: 0 };
+       }
+       return units[key];
     };
+    Object.keys(wOf).forEach(unitOf); // 학생이 한 명도 없는 열린 반도 목표 대상
 
-    const calcCost = (sizes: Record<string, number>, ideal: Record<string, number>) => {
-       let cost = 0;
-       Object.keys(sizes).forEach(key => {
-          const [slot, subj] = key.split('::');
-          if (ideal[subj]) {
-             cost += Math.pow(sizes[key] - ideal[subj], 2);
+    // 학생·타임 → 그 학생이 지금 "원래 분반 번호로" 세어져 있는 번호(없으면 인원이 적은 반 몫)
+    const secOf: Record<string, Record<string, number>> = {};
+    students.forEach(s => {
+       Object.entries(vSchedules[s.id]).forEach(([slot, subj]) => {
+          const u = unitOf(slot + "::" + normalizeSubject(subj));
+          const n = s.sections?.[slot];
+          if (n && n >= 1 && n <= u.w && sameSubject(subj, s.timeSlotMap[slot] ?? "")) {
+             u.sec[n - 1]++;
+             (secOf[s.id] ??= {})[slot] = n;
+          } else {
+             u.pool++;
           }
        });
-       return cost;
+    });
+
+    // 반별 인원: 번호가 있는 학생은 그 반에, 나머지는 인원이 가장 적은 반에 차례로 넣는다(변경 후 명단의 배치 규칙과 같다).
+    const classSizes = (u: Unit): number[] => {
+       const a = u.sec.slice();
+       for (let k = 0; k < u.pool; k++) {
+          let m = 0;
+          for (let i = 1; i < a.length; i++) if (a[i] < a[m]) m = i;
+          a[m]++;
+       }
+       return a;
     };
+
+    const idealSizes: Record<string, number> = {};
+    Object.keys(units).forEach(key => {
+       const subj = key.split('::')[1];
+       const u = units[key];
+       idealSizes[subj] = (idealSizes[subj] || 0) + u.sec.reduce((a, b) => a + b, 0) + u.pool;
+    });
+    Object.keys(idealSizes).forEach(subj => {
+       if (subjW[subj]) idealSizes[subj] /= subjW[subj];
+       else delete idealSizes[subj];
+    });
+
+    const unitCost = (u: Unit, ideal: number | undefined) =>
+       ideal === undefined ? 0 : classSizes(u).reduce((a, x) => a + Math.pow(x - ideal, 2), 0);
 
     const MAX_ITER = 2000;
     let iterations = 0;
 
-    let currentSizes = computeSizes(vSchedules);
-    const idealSizes = getSubjectStats(currentSizes);
     const generated: any[] = [];
 
     while (iterations < MAX_ITER) {
-       // Calculate deviations for all class slots
-       const deviations: { key: string; slot: string; subj: string; diff: number; rawDiff: number }[] = [];
-       Object.keys(currentSizes).forEach(key => {
+       // 반 하나라도 목표에서 크게 벗어난 (타임, 과목)부터
+       const deviations: { key: string; slot: string; subj: string; diff: number }[] = [];
+       Object.keys(units).forEach(key => {
           const [slot, subj] = key.split('::');
-          if (idealSizes[subj]) {
-             const rawDiff = currentSizes[key] - idealSizes[subj];
-             deviations.push({ key, slot, subj, diff: Math.abs(rawDiff), rawDiff });
+          if (idealSizes[subj] !== undefined) {
+             const diff = Math.max(...classSizes(units[key]).map(x => Math.abs(x - idealSizes[subj])));
+             deviations.push({ key, slot, subj, diff });
           }
        });
 
@@ -205,14 +230,18 @@ export function useElectiveChanges(
                     if (!involvesTarget) continue;
 
                     if (subjectExistsInSlot(subjA, slotB) && subjectExistsInSlot(subjB, slotA)) {
-                       const sizes = { ...currentSizes };
-                       sizes[slotA + "::" + normA]--;
-                       sizes[slotB + "::" + normB]--;
-                       sizes[slotB + "::" + normA] = (sizes[slotB + "::" + normA] || 0) + 1;
-                       sizes[slotA + "::" + normB] = (sizes[slotA + "::" + normB] || 0) + 1;
+                       // 바뀌는 네 칸(반 묶음)만 복사해 전·후 비용을 비교한다
+                       const kA = slotA + "::" + normA, kB = slotB + "::" + normB;
+                       const kBA = slotB + "::" + normA, kAB = slotA + "::" + normB;
+                       const copy = (k: string): Unit => { const u = unitOf(k); return { w: u.w, sec: u.sec.slice(), pool: u.pool }; };
+                       const uA = copy(kA), uB = copy(kB), uBA = copy(kBA), uAB = copy(kAB);
+                       const take = (u: Unit, slot: string) => { const n = secOf[s.id]?.[slot]; if (n) u.sec[n - 1]--; else u.pool--; };
+                       take(uA, slotA); take(uB, slotB); uBA.pool++; uAB.pool++;
 
-                       const oldCost = calcCost(currentSizes, idealSizes);
-                       const newCost = calcCost(sizes, idealSizes);
+                       const oldCost = unitCost(unitOf(kA), idealSizes[normA]) + unitCost(unitOf(kB), idealSizes[normB])
+                                     + unitCost(unitOf(kBA), idealSizes[normA]) + unitCost(unitOf(kAB), idealSizes[normB]);
+                       const newCost = unitCost(uA, idealSizes[normA]) + unitCost(uB, idealSizes[normB])
+                                     + unitCost(uBA, idealSizes[normA]) + unitCost(uAB, idealSizes[normB]);
                        const reduction = oldCost - newCost;
 
                        if (reduction > 0.01 && reduction > bestCostReduction) {
@@ -228,10 +257,16 @@ export function useElectiveChanges(
               vSchedules[bestSwap.studentId][bestSwap.slotA] = bestSwap.subjB;
               vSchedules[bestSwap.studentId][bestSwap.slotB] = bestSwap.subjA;
 
-              currentSizes[bestSwap.slotA + "::" + bestSwap.normA]--;
-              currentSizes[bestSwap.slotB + "::" + bestSwap.normB]--;
-              currentSizes[bestSwap.slotB + "::" + bestSwap.normA] = (currentSizes[bestSwap.slotB + "::" + bestSwap.normA] || 0) + 1;
-              currentSizes[bestSwap.slotA + "::" + bestSwap.normB] = (currentSizes[bestSwap.slotA + "::" + bestSwap.normB] || 0) + 1;
+              const sw = bestSwap;
+              const takeReal = (slot: string, norm: string) => {
+                 const u = unitOf(slot + "::" + norm);
+                 const n = secOf[sw.studentId]?.[slot];
+                 if (n) { u.sec[n - 1]--; delete secOf[sw.studentId][slot]; } else u.pool--;
+              };
+              takeReal(sw.slotA, sw.normA);
+              takeReal(sw.slotB, sw.normB);
+              unitOf(sw.slotB + "::" + sw.normA).pool++;
+              unitOf(sw.slotA + "::" + sw.normB).pool++;
 
               generated.push({
                  id: Date.now() + Math.random().toString(),
