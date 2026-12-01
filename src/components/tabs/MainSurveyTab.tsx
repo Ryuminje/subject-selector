@@ -20,6 +20,8 @@ import { ClassOpeningStep } from "../../features/main-survey/components/ClassOpe
 import { CategorySummaryStep } from "../../features/main-survey/components/CategorySummaryStep";
 import { HoursSimStep, type CurriculumCandidate } from "../../features/main-survey/components/HoursSimStep";
 import { fromSummaryRows, type SimBaseline, type SimCategory, type SimPlan } from "../../features/main-survey/lib/hoursSim";
+import type { ManualSubject } from "../../features/main-survey/lib/manualSubjects";
+import type { HoursDeduction } from "../../features/main-survey/lib/hoursDeductions";
 import type { GradeKey } from "../../types";
 import { GuideLink } from "@/features/guide/components/GuideLink";
 import { WorkYearSelect } from "../../features/year-data/components/WorkYearSelect";
@@ -80,6 +82,10 @@ export function MainSurveyTab() {
   const [headTeacherReductions, setHeadTeacherReductions] = useState<{ [category: string]: number }>({});
   const [headTeacherCategoryInput, setHeadTeacherCategoryInput] = useState<string>("");
   const [editingTeachers, setEditingTeachers] = useState<{ [category: string]: boolean }>({});
+  // 4단계 「추가 과목」: 편성표·수강신청에 없어 사용자가 직접 보탠 과목(교과군·학년·과목명·학점·반 수)
+  const [manualSubjects, setManualSubjects] = useState<ManualSubject[]>([]);
+  // 4단계 시수표 아래 「시수를 가져가는 사람」: 적은 시수는 그 교과의 학기별 총 시수에서 빠진다
+  const [hoursDeductions, setHoursDeductions] = useState<HoursDeduction[]>([]);
   const [manualStep5Classes, setManualStep5Classes] = usePrefixedCohortMap<string>("main.manualStep5Classes", KEY_PREFIX_BY_GRADE);
   const [editingStep5Classes, setEditingStep5Classes] = useState<{ [key: string]: boolean }>({});
   // 7단계(교과별 시수 조정) — 6단계와 완전히 따로 쓰는 연습판
@@ -112,6 +118,8 @@ export function MainSurveyTab() {
     designatedSubjects,
     selectedSubjectHours,
     headTeacherReductions,
+    manualSubjects,
+    hoursDeductions,
     hoursSim,
     hoursSimPlans,
     activeSimPlanId,
@@ -136,6 +144,9 @@ export function MainSurveyTab() {
     if (parsed.manualStep5Classes) setManualStep5Classes(parsed.manualStep5Classes);
     if (parsed.teacherCounts) setTeacherCounts(parsed.teacherCounts);
     if (parsed.headTeacherReductions) setHeadTeacherReductions(parsed.headTeacherReductions);
+    // 예전 백업엔 없는 항목이라 없으면 빈 목록으로 비웁니다
+    setManualSubjects(Array.isArray(parsed.manualSubjects) ? parsed.manualSubjects : []);
+    setHoursDeductions(Array.isArray(parsed.hoursDeductions) ? parsed.hoursDeductions : []);
     if (parsed.designatedSubjects) setDesignatedSubjects({ pre1: [], ...parsed.designatedSubjects });
     if (parsed.selectedSubjectHours) setSelectedSubjectHours({ pre1: [], ...parsed.selectedSubjectHours });
     setHoursSim(Array.isArray(parsed.hoursSim) ? parsed.hoursSim : []);
@@ -212,6 +223,8 @@ export function MainSurveyTab() {
     headTeacherReductions,
     parsedCurriculumList,
     subjectMap,
+    manualSubjects,
+    hoursDeductions,
   );
 
   // 7단계 과목명 후보 — 편성표(1단계)에 있는 과목. 학년 탭마다 같은 편성표 전체를 읽으므로 이름으로 한 번씩만 둡니다.
@@ -352,6 +365,10 @@ export function MainSurveyTab() {
                       manualClassCounts={manualClassCounts}
                       editingClasses={editingClasses}
                       setEditingClasses={setEditingClasses}
+                      manualSubjects={manualSubjects}
+                      setManualSubjects={setManualSubjects}
+                      hoursDeductions={hoursDeductions}
+                      setHoursDeductions={setHoursDeductions}
                     />
                   )}
                   {activeTab === "hoursSim" && (

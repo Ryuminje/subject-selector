@@ -164,7 +164,8 @@ export function fromSummaryRows(
       subject: s.subject,
       type: s.isElective ? "선택" : "지정",
       credits: s.credits,
-      classes: manualClassCounts[key] ?? s.classCount,
+      // 추가 과목은 반 수가 이미 s.classCount에 반영돼 있어(같은 이름의 지정과목 키와 섞이면 안 됨) 덮어쓰지 않는다
+      classes: s.isManual ? s.classCount : manualClassCounts[key] ?? s.classCount,
     };
   };
   for (const row of rows) {

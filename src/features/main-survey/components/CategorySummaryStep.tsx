@@ -1,7 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { FileText, Download } from "lucide-react";
 import type { CategorySummaryRow } from "../hooks/useMainClassSummary";
+import { summaryTotals } from "../hooks/useMainClassSummary";
+import { ManualSubjectsPanel } from "./ManualSubjectsPanel";
+import { HoursDeductionTable } from "./HoursDeductionTable";
+import type { ManualSubject } from "../lib/manualSubjects";
+import type { HoursDeduction } from "../lib/hoursDeductions";
 import type { GradeKey } from "../../../types";
 import { TotalClassesField } from "../../year-data/components/TotalClassesField";
 import type { AutoClassCount } from "../../year-data/lib/classCount";
@@ -25,6 +31,12 @@ interface CategorySummaryStepProps {
   manualClassCounts: { [subjectKey: string]: number };
   editingClasses: { [subjectKey: string]: boolean };
   setEditingClasses: React.Dispatch<React.SetStateAction<{ [subjectKey: string]: boolean }>>;
+  /** 사용자가 「추가 과목」 탭에서 직접 보탠 과목 — 표의 시수에 이미 더해져 있습니다. */
+  manualSubjects: ManualSubject[];
+  setManualSubjects: React.Dispatch<React.SetStateAction<ManualSubject[]>>;
+  /** 표 아래 「시수를 가져가는 사람」 — 적은 시수는 교과별 총 시수에서 이미 빠져 있습니다. */
+  hoursDeductions: HoursDeduction[];
+  setHoursDeductions: React.Dispatch<React.SetStateAction<HoursDeduction[]>>;
 }
 
 export function CategorySummaryStep({
@@ -45,10 +57,20 @@ export function CategorySummaryStep({
   manualClassCounts,
   editingClasses,
   setEditingClasses,
+  manualSubjects,
+  setManualSubjects,
+  hoursDeductions,
+  setHoursDeductions,
 }: CategorySummaryStepProps) {
+  // 화면 안의 보기 전환(시수 정리표 ↔ 추가 과목 입력)만 담당하는 UI 상태라 저장하지 않습니다.
+  const [view, setView] = useState<"table" | "manual">("table");
   const totalSem1Hours = categorySummaryData.reduce((acc, row) => acc + (row.sem1?.subjectHours || 0), 0);
   const totalSem2Hours = categorySummaryData.reduce((acc, row) => acc + (row.sem2?.subjectHours || 0), 0);
-  const totalYearHours = categorySummaryData.filter(r => r.isFirstRow).reduce((acc, row) => acc + row.yearTotal, 0);
+  // 학기·1년 총계는 수석교사 감축과 「시수를 가져가는 사람」을 뺀 최종 값
+  const totals = summaryTotals(categorySummaryData, hoursDeductions);
+  const totalYearHours = totals.finalYear;
+  const cut1 = totals.head1 + totals.extra1;
+  const cut2 = totals.head2 + totals.extra2;
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -66,6 +88,17 @@ export function CategorySummaryStep({
             <Download className="w-4 h-4" />
             엑셀 다운로드
           </button>
+          <div className="flex gap-1 p-1 bg-stone-100 rounded-xl border border-stone-200">
+            {([["table", "시수 정리표"], ["manual", `추가 과목${manualSubjects.length ? ` (${manualSubjects.length})` : ""}`]] as const).map(([v, label]) => (
+              <button
+                key={v}
+                onClick={() => setView(v)}
+                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${view === v ? "bg-white text-stone-900 shadow border border-stone-200" : "text-stone-500 hover:text-stone-800 hover:bg-white/70"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex gap-4 bg-stone-100 p-3 rounded-xl border border-stone-300">
           {/* 현 1·2학년 자리는 기초자료 학생 명단에서 자동으로 세고, 예비 1학년(1학년)만 직접 입력합니다 */}
@@ -115,6 +148,15 @@ export function CategorySummaryStep({
           )}
         </div>
       </div>
+      {view === "manual" ? (
+        <ManualSubjectsPanel
+          manualSubjects={manualSubjects}
+          setManualSubjects={setManualSubjects}
+          categoryOptions={Array.from(new Set(categorySummaryData.map(r => r.category)))}
+          totalClasses={totalClasses}
+        />
+      ) : (
+      <>
       <div className="bg-stone-100 rounded-2xl border border-stone-300 overflow-hidden shadow-inner overflow-x-auto">
         <table className="w-full text-sm text-left text-stone-600">
           <thead className="text-xs text-stone-600 bg-stone-100 sticky top-0 uppercase z-10 border-b border-stone-300">
@@ -147,8 +189,8 @@ export function CategorySummaryStep({
           <tbody className="">
             {categorySummaryData.length > 0 ? (
               categorySummaryData.map((row, idx) => {
-                const bg1 = row.sem1 ? (row.sem1.isElective ? "bg-amber-50" : "bg-emerald-500/10") : "";
-                const bg2 = row.sem2 ? (row.sem2.isElective ? "bg-amber-50" : "bg-emerald-500/10") : "";
+                const bg1 = row.sem1 ? (row.sem1.isManual ? "bg-sky-100" : row.sem1.isElective ? "bg-amber-50" : "bg-emerald-500/10") : "";
+                const bg2 = row.sem2 ? (row.sem2.isManual ? "bg-sky-100" : row.sem2.isElective ? "bg-amber-50" : "bg-emerald-500/10") : "";
                 return (
                   <tr key={`${row.category}-${idx}`} className={`hover:bg-stone-100 transition-colors border-b border-stone-300 ${row.isFirstRow ? 'border-t-2 border-t-slate-600/80' : ''}`}>
                     {row.isFirstRow && (
@@ -183,6 +225,8 @@ export function CategorySummaryStep({
                     <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg1}`}>{row.sem1?.credits || ""}</td>
                     <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg1}`}>
                       {row.sem1 ? (() => {
+                        // 추가 과목의 반 수는 「추가 과목」 화면에서만 고칩니다(지정과목용 수동 입력 키와 섞이지 않게)
+                        if (row.sem1.isManual) return row.sem1.classCount;
                         const key = `${row.sem1.gradeLabel}_${row.sem1.subject}_1${row.sem1.isSplit ? '_split' : ''}`;
                         const displayVal = manualClassCounts[key] !== undefined ? manualClassCounts[key] : row.sem1.classCount;
 
@@ -211,10 +255,10 @@ export function CategorySummaryStep({
                     <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg1}`}>{row.sem1?.subjectHours !== undefined ? row.sem1.subjectHours : ""}</td>
                     {row.isFirstRow && (
                       <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-300 text-stone-600 font-semibold align-middle">
-                        {row.reduction > 0 ? (
+                        {row.sem1TotalOriginal > row.sem1Total ? (
                           <div className="flex flex-col items-center">
                             <span>{row.sem1Total}</span>
-                            <span className="text-[10px] text-rose-700 font-normal opacity-80 mt-1">({row.sem1TotalOriginal}-{row.reduction})</span>
+                            <span className="text-[10px] text-rose-700 font-normal opacity-80 mt-1">({row.sem1TotalOriginal}-{row.sem1TotalOriginal - row.sem1Total})</span>
                           </div>
                         ) : (
                           row.sem1Total || 0
@@ -233,6 +277,7 @@ export function CategorySummaryStep({
                     <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg2}`}>{row.sem2?.credits || ""}</td>
                     <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg2}`}>
                       {row.sem2 ? (() => {
+                        if (row.sem2.isManual) return row.sem2.classCount;
                         const key = `${row.sem2.gradeLabel}_${row.sem2.subject}_2${row.sem2.isSplit ? '_split' : ''}`;
                         const displayVal = manualClassCounts[key] !== undefined ? manualClassCounts[key] : row.sem2.classCount;
 
@@ -261,10 +306,10 @@ export function CategorySummaryStep({
                     <td className={`px-4 py-3 text-center border-r border-stone-300 text-stone-600 ${bg2}`}>{row.sem2?.subjectHours !== undefined ? row.sem2.subjectHours : ""}</td>
                     {row.isFirstRow && (
                       <td rowSpan={row.rowSpan} className="px-4 py-3 text-center border-r border-stone-300 text-stone-600 font-semibold align-middle">
-                        {row.reduction > 0 ? (
+                        {row.sem2TotalOriginal > row.sem2Total ? (
                           <div className="flex flex-col items-center">
                             <span>{row.sem2Total}</span>
-                            <span className="text-[10px] text-rose-700 font-normal opacity-80 mt-1">({row.sem2TotalOriginal}-{row.reduction})</span>
+                            <span className="text-[10px] text-rose-700 font-normal opacity-80 mt-1">({row.sem2TotalOriginal}-{row.sem2TotalOriginal - row.sem2Total})</span>
                           </div>
                         ) : (
                           row.sem2Total || 0
@@ -302,10 +347,16 @@ export function CategorySummaryStep({
               <tr className="bg-amber-100 font-bold border-t-2 border-stone-300 hover:bg-indigo-900/60 transition-colors">
                 <td colSpan={6} className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">총계</td>
                 <td className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">{totalSem1Hours}</td>
-                <td className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">{totalSem1Hours}</td>
+                <td className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">
+                  {totals.final1}
+                  {cut1 > 0 && <span className="block text-[10px] text-rose-700 font-normal">({totals.orig1}-{cut1})</span>}
+                </td>
                 <td colSpan={5} className="px-4 py-4 border-r border-stone-300"></td>
                 <td className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">{totalSem2Hours}</td>
-                <td className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">{totalSem2Hours}</td>
+                <td className="px-4 py-4 text-center border-r border-stone-300 text-amber-700">
+                  {totals.final2}
+                  {cut2 > 0 && <span className="block text-[10px] text-rose-700 font-normal">({totals.orig2}-{cut2})</span>}
+                </td>
                 <td className="px-4 py-4 border-r border-stone-300"></td>
                 <td className="px-4 py-4 text-center border-r border-stone-300 text-emerald-700 font-extrabold">{totalYearHours}</td>
                 <td className="px-4 py-4 text-center text-emerald-700 font-extrabold"></td>
@@ -314,6 +365,14 @@ export function CategorySummaryStep({
           </tbody>
         </table>
       </div>
+      <HoursDeductionTable
+        categorySummaryData={categorySummaryData}
+        hoursDeductions={hoursDeductions}
+        setHoursDeductions={setHoursDeductions}
+        teacherCounts={teacherCounts}
+      />
+      </>
+      )}
     </div>
   );
 }
