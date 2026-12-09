@@ -16,6 +16,7 @@ import { excludedIdSet } from "../../features/year-data/lib/roster";
 import { CHANGE_OFFSETS, cohortKey } from "../../features/year-data/lib/cohortStore";
 import { collectPreviousRounds, describePreviousRounds } from "../../features/year-data/lib/previousRounds";
 import { SemesterBar } from "../../features/change-survey/components/SemesterBar";
+import { IdModeSelect } from "../../features/change-survey/components/RosterViewControls";
 import { buildCarryOver, changeStoreName, SEMESTER_LABEL, semesterFromLabel, type ChangeSemester } from "../../features/change-survey/lib/semester";
 import type { ChangeGradeKey, TimetableGradeData } from "../../features/change-survey/types";
 import type { StudentTimeData } from "../../types";
@@ -42,7 +43,7 @@ export function ChangeSurveyTab() {
   const [changeRosterTimeSlot, setChangeRosterTimeSlot] = useState("A");
   const [rosterAfterSubjectFilter, setRosterAfterSubjectFilter] = useState<string>("전체");
   const [rosterSubjectFilter, setRosterSubjectFilter] = useState<string>("전체");
-  // 타임별 학생 명단(3·5단계)과 그 엑셀의 학번 기준·정렬(표시만 바뀌고 반 배치는 그대로) — 화면 설정이라 저장하지 않는다
+  // 학번 기준(맨 위 학기 줄, 모든 단계의 화면·엑셀)과 타임별 학생 명단(3·5단계)의 정렬. 표시만 바뀌고 반 배치는 그대로 — 화면 설정이라 저장하지 않는다
   const [rosterIdMode, setRosterIdMode] = useState<IdMode>("file");
   const [rosterSortMode, setRosterSortMode] = useState<SortMode>("id");
 
@@ -377,8 +378,6 @@ export function ChangeSurveyTab() {
     timeSlots,
     classCols,
     adjustmentLogByGrade,
-    electiveChanges,
-    electiveChangesArbitrary,
     step6Data,
     { idMode: rosterIdMode, sortMode: rosterSortMode, roster, cohort: workYear - CHANGE_OFFSETS[changeActiveGrade] },
     SEMESTER_LABEL[semester],
@@ -476,6 +475,14 @@ export function ChangeSurveyTab() {
                   onChange={setSemester}
                   onCarryOver={handleCarryOver}
                   hasStudents={(parsedSampleData.grade2.length + parsedSampleData.grade3.length) > 0}
+                  right={
+                    <IdModeSelect
+                      grade={changeActiveGrade}
+                      idMode={rosterIdMode}
+                      setIdMode={setRosterIdMode}
+                      ids={(parsedSampleData[changeActiveGrade] || []).map((s) => s.id)}
+                    />
+                  }
                 />
                 <div className="bg-white/70 backdrop-blur-xl border border-stone-200 rounded-3xl p-8 shadow-xl">
 {changeActiveTab === "upload" && (
@@ -518,6 +525,7 @@ export function ChangeSurveyTab() {
 
                   {changeActiveTab === "application" && (
                     <ApplicationStep
+                      idMode={rosterIdMode}
                       changeActiveGrade={changeActiveGrade}
                       setChangeActiveGrade={setChangeActiveGrade}
                       electiveChanges={electiveChanges}
@@ -557,8 +565,9 @@ export function ChangeSurveyTab() {
                       setChangeRosterTimeSlot={setChangeRosterTimeSlot}
                       parsedSampleData={parsedSampleData}
                       adjustmentLog={adjustmentLog}
+                      finalSubjects={finalSubjects[changeActiveGrade]}
+                      semesterLabel={SEMESTER_LABEL[semester]}
                       idMode={rosterIdMode}
-                      setIdMode={setRosterIdMode}
                       sortMode={rosterSortMode}
                       setSortMode={setRosterSortMode}
                     />
@@ -579,13 +588,14 @@ export function ChangeSurveyTab() {
                       setChangeRosterTimeSlot={setChangeRosterTimeSlot}
                       parsedSampleData={parsedSampleData}
                       idMode={rosterIdMode}
-                      setIdMode={setRosterIdMode}
                       sortMode={rosterSortMode}
                       setSortMode={setRosterSortMode}
                     />
                   )}
                   {changeActiveTab === "analysis" && (
                     <AnalysisStep
+                      idMode={rosterIdMode}
+                      semesterLabel={SEMESTER_LABEL[semester]}
                       changeActiveGrade={changeActiveGrade}
                       setChangeActiveGrade={setChangeActiveGrade}
                       handleExportStep6={handleExportStep6}

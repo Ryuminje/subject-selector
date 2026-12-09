@@ -7,7 +7,7 @@ import type { StudentTimeData } from "../../../types";
 import type { ChangeGradeKey, TimetableData, GradeStringArrays } from "../types";
 import { sameSubject } from "../lib/subjectMatch";
 import { splitIntoColumns } from "../lib/sectionSplit";
-import { diagnoseIds, displayIdOf, makeIdLookup, sortForDisplay, type IdMode, type SortMode } from "../lib/rosterView";
+import { displayIdOf,makeIdLookup, sortForDisplay, type IdMode, type SortMode } from "../lib/rosterView";
 import { RosterViewControls } from "./RosterViewControls";
 import { CHANGE_OFFSETS } from "../../year-data/lib/cohortStore";
 import { useYearData } from "../../year-data/YearDataContext";
@@ -26,7 +26,6 @@ interface RosterStepProps {
   parsedSampleData: { grade2: StudentTimeData[]; grade3: StudentTimeData[] };
   /** 학번 기준(어느 학년 때 학번으로 볼지)과 정렬 — 표시와 엑셀만 바뀌고 반 배치는 그대로 */
   idMode: IdMode;
-  setIdMode: (m: IdMode) => void;
   sortMode: SortMode;
   setSortMode: (m: SortMode) => void;
 }
@@ -44,7 +43,6 @@ export function RosterStep({
   setChangeRosterTimeSlot,
   parsedSampleData,
   idMode,
-  setIdMode,
   sortMode,
   setSortMode,
 }: RosterStepProps) {
@@ -61,7 +59,7 @@ export function RosterStep({
         </h2>
 
         <div className="flex items-center gap-4 flex-wrap">
-          <RosterViewControls grade={changeActiveGrade} idMode={idMode} setIdMode={setIdMode} sortMode={sortMode} setSortMode={setSortMode} missing={{ ...diagnoseIds((parsedSampleData[changeActiveGrade] || []).map((s) => s.id), idLookup, idMode), total: (parsedSampleData[changeActiveGrade] || []).length }} />
+          <RosterViewControls sortMode={sortMode} setSortMode={setSortMode} />
           <button
             onClick={() => handleExportRoster(false)}
             className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"

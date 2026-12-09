@@ -22,6 +22,8 @@ interface ElectiveChangeTableProps {
    * 같은 학생이면 몇 학년 때 학번을 적어도 되게 하려는 것(신청 계산·확정·내보내기는 파일의 학번으로 학생을 찾는다).
    */
   resolveStudentId?: (studentId: string) => string;
+  /** 파일의 학번 → 화면에 보일 학번(맨 위 "학번 기준"). 저장되는 값은 파일의 학번 그대로다. */
+  shownId?: (studentId: string) => string;
   /** 파일의 학번 → 그 학생 이름. 학번 칸을 벗어날 때 이름 칸이 비어 있으면 이 이름으로 채운다. */
   nameOfStudent?: (studentId: string) => string | undefined;
   titleColorClass: string;
@@ -43,6 +45,7 @@ export function ElectiveChangeTable({
   subjectsOfStudent,
   resolveStudentId,
   nameOfStudent,
+  shownId = (id) => id,
   titleColorClass,
   changeActiveGrade,
   data,
@@ -51,7 +54,9 @@ export function ElectiveChangeTable({
   timeSlots,
   classCols,
 }: ElectiveChangeTableProps) {
-  const enablePinning = !!(timetableData && timeSlots && classCols);
+  // 학번을 치고 있는 행은 친 글자 그대로 보인다(치는 도중에 다른 학년 학번으로 바뀌지 않게)
+  const [typingRow, setTypingRow] = React.useState<string | number | null>(null);
+  const enablePinning =!!(timetableData && timeSlots && classCols);
   const gradeTimetable = timetableData?.[changeActiveGrade] ?? {};
   const gradeTimeSlots = timeSlots?.[changeActiveGrade] ?? [];
   const gradeCols = classCols?.[changeActiveGrade] ?? [];
@@ -119,7 +124,7 @@ export function ElectiveChangeTable({
                   if (isPendingNewA && isPendingNewB) return 0;
                   const valA = String(a.studentId || "").trim();
                   const valB = String(b.studentId || "").trim();
-                  return valA.localeCompare(valB);
+                  return shownId(valA).localeCompare(shownId(valB));
               });
               if (sortedData.length === 0) {
                 return (
@@ -184,6 +189,7 @@ export function ElectiveChangeTable({
                   // 학번 칸에서 나올 때: 다른 학년 때 학번을 적었으면 파일의 학번으로 바꿔 넣고(같은 학생 행 전부),
                   // 이름 칸이 비어 있으면 그 학생 이름을 채운다(이미 적은 이름은 건드리지 않는다)
                   const handleIdBlur = () => {
+                    setTypingRow(null);
                     const real = resolveStudentId?.(item.studentId || "") || item.studentId;
                     const foundName = real ? nameOfStudent?.(real) : undefined;
                     const idChanged = !!real && real !== item.studentId;
@@ -214,9 +220,10 @@ export function ElectiveChangeTable({
                           <td rowSpan={rowSpan} className="px-2 py-2 border-r border-stone-300 align-top">
                             <input
                               type="text"
-                              value={item.studentId}
+                              value={typingRow === item.id ? item.studentId : shownId(item.studentId)}
                               onChange={e => {
                                 const val = e.target.value;
+                                setTypingRow(item.id);
                                 setData(prev => {
                                   const newData = [...prev[changeActiveGrade]];
                                   group.items.forEach((gItem) => {

@@ -1,14 +1,17 @@
 "use client";
 
-import React, { Fragment, useMemo } from "react";
+import React, { Fragment, useMemo, useState } from "react";
 import { Users, Download } from "lucide-react";
 import { ChangeGradeLabel } from "../../year-data/components/ChangeGradeLabel";
 import type { StudentTimeData } from "../../../types";
 import type { ChangeGradeKey, TimetableData, GradeStringArrays } from "../types";
 import { sameSubject } from "../lib/subjectMatch";
 import { splitIntoColumns } from "../lib/sectionSplit";
-import { diagnoseIds, displayIdOf, makeIdLookup, sortForDisplay, type IdMode, type SortMode } from "../lib/rosterView";
+import { displayIdOf,makeIdLookup, sortForDisplay, type IdMode, type SortMode } from "../lib/rosterView";
 import { RosterViewControls } from "./RosterViewControls";
+import { TextbookExchangePanel } from "./TextbookExchangePanel";
+import { computeTextbookExchange } from "../lib/textbookExchange";
+import { fileStamp } from "../hooks/useChangeExports";
 import { CHANGE_OFFSETS } from "../../year-data/lib/cohortStore";
 import { useYearData } from "../../year-data/YearDataContext";
 
@@ -30,9 +33,11 @@ interface RosterAfterStepProps {
   adjustmentLog: AdjustmentLog;
   /** 학번 기준(어느 학년 때 학번으로 볼지)과 정렬 — 표시와 엑셀만 바뀌고 반 배치는 그대로 */
   idMode: IdMode;
-  setIdMode: (m: IdMode) => void;
   sortMode: SortMode;
   setSortMode: (m: SortMode) => void;
+  /** 변경이 모두 반영된 학생별 최종 과목 — 교과서 교환 명단 계산용 */
+  finalSubjects: Record<string, string[]>;
+  semesterLabel: string;
 }
 
 export function RosterAfterStep({
@@ -50,13 +55,25 @@ export function RosterAfterStep({
   parsedSampleData,
   adjustmentLog,
   idMode,
-  setIdMode,
   sortMode,
   setSortMode,
+  finalSubjects,
+  semesterLabel,
 }: RosterAfterStepProps) {
+  const [view, setView] = useState<"roster" | "textbook">("roster");
   const { roster, workYear } = useYearData();
   // 학번이 입학년도를 넘어 겹칠 수 있어, 지금 보는 학생들의 입학년도 안에서만 찾는다
   const idLookup = useMemo(() => makeIdLookup(roster, workYear - CHANGE_OFFSETS[changeActiveGrade]), [roster, workYear, changeActiveGrade]);
+  const exchange = useMemo(
+    () =>
+      computeTextbookExchange(
+        (parsedSampleData[changeActiveGrade] || []).map((s) => {
+          const before = Object.values(s.timeSlotMap).filter(Boolean);
+          return { id: s.id, name: s.name, displayId: displayIdOf(s.id, idLookup, idMode), before, after: finalSubjects[s.id] ?? before };
+        }),
+      ),
+    [parsedSampleData, changeActiveGrade, idLookup, idMode, finalSubjects],
+  );
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* BasicStep.tsx와 같은 이유로 flex-wrap·break-keep을 둡니다 — 자세한 설명은 그쪽 주석 참고. */}
@@ -66,7 +83,19 @@ export function RosterAfterStep({
             <Users className="w-6 h-6 text-amber-600 shrink-0" />
             타임별 선택과목 명단(변경 후)
           </h2>
-          <div className="flex items-center gap-3 bg-stone-100 px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-medium">
+          <div className="flex bg-stone-100 p-1 rounded-xl shrink-0">
+            {([["roster", "타임별 명단"], ["textbook", "교과서 교환"]] as const).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setView(key)}
+                aria-pressed={view === key}
+                className={`px-4 py-2 rounded-lg font-medium transition-all whitespace-nowrap ${view === key ? "bg-amber-500 text-stone-900 shadow-md" : "text-stone-900 hover:bg-stone-200"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className={`${view === "roster" ? "flex" : "hidden"} items-center gap-3 bg-stone-100 px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-medium`}>
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
               <span className="text-amber-700">학생 신청 변경</span>
@@ -79,21 +108,25 @@ export function RosterAfterStep({
         </div>
 
         <div className="flex items-center gap-4 flex-wrap">
-          <RosterViewControls grade={changeActiveGrade} idMode={idMode} setIdMode={setIdMode} sortMode={sortMode} setSortMode={setSortMode} missing={{ ...diagnoseIds((parsedSampleData[changeActiveGrade] || []).map((s) => s.id), idLookup, idMode), total: (parsedSampleData[changeActiveGrade] || []).length }} />
-          <button
-            onClick={handleExportAttendanceRoster}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"
-          >
-            <Download className="w-4 h-4" />
-            출석부(메일머지)용 엑셀 다운로드
-          </button>
-          <button
-            onClick={() => handleExportRoster(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"
-          >
-            <Download className="w-4 h-4" />
-            타임별 선택과목 출석부
-          </button>
+          <RosterViewControls sortMode={sortMode} setSortMode={setSortMode} />
+          {view === "roster" && (
+            <>
+              <button
+                onClick={handleExportAttendanceRoster}
+                className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"
+              >
+                <Download className="w-4 h-4" />
+                출석부(메일머지)용 엑셀 다운로드
+              </button>
+              <button
+                onClick={() => handleExportRoster(true)}
+                className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"
+              >
+                <Download className="w-4 h-4" />
+                타임별 선택과목 출석부
+              </button>
+            </>
+          )}
           <div className="flex bg-stone-100 p-1 rounded-xl shrink-0">
             <button
               onClick={() => setChangeActiveGrade("grade2")}
@@ -117,7 +150,13 @@ export function RosterAfterStep({
         </div>
       </div>
 
-      {(() => {
+      {view === "textbook" ? (
+        <TextbookExchangePanel
+          result={exchange}
+          sortMode={sortMode}
+          fileName={() => `교과서교환명단_${changeActiveGrade === "grade2" ? 2 : 3}학년_${semesterLabel}_${fileStamp()}.xlsx`}
+        />
+      ) : (() => {
         const currentSubjects = Array.from(new Set(
           timeSlots[changeActiveGrade].flatMap(slot =>
             classCols[changeActiveGrade]

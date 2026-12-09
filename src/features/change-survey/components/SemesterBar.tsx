@@ -9,10 +9,12 @@ interface Props {
   /** 1학기 변경 후 수강과목을 2학기 "이전 수강과목"으로 넘기기 */
   onCarryOver: () => void;
   hasStudents: boolean;
+  /** 줄 맨 오른쪽에 둘 것(학번 기준 선택) */
+  right?: React.ReactNode;
 }
 
 /** 선택과목 변경 탭 맨 위: 1학기/2학기 전환 + 1학기 결과를 2학기로 넘기는 버튼 */
-export function SemesterBar({ semester, onChange, onCarryOver, hasStudents }: Props) {
+export function SemesterBar({ semester, onChange, onCarryOver, hasStudents, right }: Props) {
   return (
     <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-stone-200 bg-white/70 px-4 py-3">
       <div className="flex gap-1 rounded-xl bg-stone-100 p-1 border border-stone-200">
@@ -44,6 +46,7 @@ export function SemesterBar({ semester, onChange, onCarryOver, hasStudents }: Pr
           2학기의 &quot;이전 수강과목&quot;은 1학기 화면의 &quot;2학기로 넘기기&quot;로 채우거나, 1단계에서 파일로 올릴 수 있습니다. 2학기 학생·시간표는 타임 배정 탭에서 2학기를 골라 보내세요.
         </span>
       )}
+      {right && <div className="ml-auto">{right}</div>}
     </div>
   );
 }

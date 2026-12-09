@@ -5,12 +5,17 @@ import { FileText, Download } from "lucide-react";
 import { ChangeGradeLabel } from "../../year-data/components/ChangeGradeLabel";
 import type { ChangeGradeKey, GradeStringArrays, Step6Row } from "../types";
 import { allIdsOf } from "../lib/semester";
+import { makeIdLookup, makeShownId, sortForDisplay, type IdMode } from "../lib/rosterView";
 import { useYearData } from "../../year-data/YearDataContext";
 import { CHANGE_OFFSETS } from "../../year-data/lib/cohortStore";
 
 type AdjustmentLog = Record<string, { beforeStr: string; afterStr: string; status: 'success' | 'failed'; reason?: string; source?: 'applicant' | 'arbitrary' }[]>;
 
 interface AnalysisStepProps {
+  /** 맨 위 "학번 기준" — 학번 표시, 반 보기, 순서에 적용 */
+  idMode: IdMode;
+  /** 선택한 학기 이름("1학기"/"2학기") — 과목 열 제목 */
+  semesterLabel: string;
   changeActiveGrade: ChangeGradeKey;
   setChangeActiveGrade: (grade: ChangeGradeKey) => void;
   handleExportStep6: () => void;
@@ -22,6 +27,8 @@ interface AnalysisStepProps {
 }
 
 export function AnalysisStep({
+  idMode,
+  semesterLabel,
   changeActiveGrade,
   setChangeActiveGrade,
   handleExportStep6,
@@ -33,16 +40,16 @@ export function AnalysisStep({
 }: AnalysisStepProps) {
   // 반별 보기 — 한 번에 수백 명을 그리면 느려서, 이 화면에 들어오면 먼저 1반(가장 앞 반)만 보여 준다.
   // 학번은 5자리(학년 1 + 반 2 + 번호 2)라 뒤에서 4~3번째 두 자리가 반이다(타임 배정이 쓰는 id.slice(0, -2) 반 키와 같은 규칙).
-  const classOf = (id: string) => String(id).trim().slice(-4, -2);
-  const classes = React.useMemo(
-    () => [...new Set(step6Data.map((r) => classOf(r.id)).filter(Boolean))].sort((a, b) => Number(a) - Number(b)),
-    [step6Data],
-  );
+  // 반 보기와 순서는 화면에 보이는 학번(맨 위 "학번 기준")을 따른다.
+  const { roster, workYear } = useYearData();
+  const shownId = makeShownId(step6Data, makeIdLookup(roster, workYear - CHANGE_OFFSETS[changeActiveGrade]), idMode);
+  const classOf = (id: string) => shownId(id).trim().slice(-4, -2);
+  const rows = sortForDisplay(step6Data, (r) => shownId(r.id), "id");
+  const classes = [...new Set(rows.map((r) => classOf(r.id)).filter(Boolean))].sort((a, b) => Number(a) - Number(b));
   // "" = 아직 고르지 않음(→ 첫 반), "all" = 전체. 고른 반이 이 학년에 없으면(학년을 바꾼 경우) 첫 반으로 돌아간다.
   const [pickedClass, setPickedClass] = React.useState("");
   const activeClass = pickedClass === "all" ? "all" : classes.includes(pickedClass) ? pickedClass : (classes[0] ?? "all");
   // 학번·이름 검색 — 적으면 반 보기와 상관없이 이 학년 전체에서 찾는다. 학번은 몇 학년 때 학번을 적어도 된다(명단의 같은 학생 학번 전부와 비교).
-  const { roster, workYear } = useYearData();
   const idsOfRow = React.useMemo(() => {
     const cohortRoster = roster.filter((r) => r.cohort === workYear - CHANGE_OFFSETS[changeActiveGrade]);
     return new Map(step6Data.map((r) => [r.id, allIdsOf(String(r.id).trim(), cohortRoster)] as const));
@@ -51,8 +58,8 @@ export function AnalysisStep({
   const q = query.replace(/\s+/g, "");
   const searching = q !== "";
   const classRows = searching
-    ? step6Data.filter((r) => r.name.replace(/\s+/g, "").includes(q) || (idsOfRow.get(r.id) ?? [r.id]).some((id) => id.includes(q)))
-    : activeClass === "all" ? step6Data : step6Data.filter((r) => classOf(r.id) === activeClass);
+    ? rows.filter((r) => r.name.replace(/\s+/g, "").includes(q) || (idsOfRow.get(r.id) ?? [r.id]).some((id) => id.includes(q)))
+    : activeClass === "all" ? rows : rows.filter((r) => classOf(r.id) === activeClass);
   const visibleRows = showOnlyApplicants
     ? classRows.filter((row) => adjustmentLog[row.id]?.some((l) => l.status === "success" && l.source === "applicant"))
     : classRows;
@@ -181,7 +188,7 @@ export function AnalysisStep({
                   <th rowSpan={2} className="px-2 py-2.5 whitespace-nowrap sticky top-0 left-[50px] z-40 bg-white min-w-[80px] max-w-[80px] border-r border-b border-stone-200 text-center align-middle">학번</th>
                   <th rowSpan={2} className="px-2 py-2.5 whitespace-nowrap sticky top-0 left-[130px] z-40 bg-white min-w-[80px] max-w-[80px] border-r border-b border-stone-200 text-center shadow-[2px_0_5px_rgba(0,0,0,0.3)] align-middle">이름</th>
                   <th rowSpan={2} className="px-2 py-2.5 text-center whitespace-nowrap sticky top-0 z-10 bg-white border-r border-b border-stone-200 align-middle">과거 이수 과목</th>
-                  <th colSpan={timeSlots[changeActiveGrade]?.length || 1} className="px-2 py-1 text-center whitespace-nowrap sticky top-0 z-10 bg-white border-r border-b border-stone-200 text-[11px] text-stone-400">2학기 과목</th>
+                  <th colSpan={timeSlots[changeActiveGrade]?.length || 1} className="px-2 py-1 text-center whitespace-nowrap sticky top-0 z-10 bg-white border-r border-b border-stone-200 text-[11px] text-stone-400">{semesterLabel} 과목</th>
                   <th rowSpan={2} className="px-2 py-2.5 whitespace-nowrap sticky top-0 z-10 bg-white border-l border-b border-stone-200 text-center align-middle">기초과목</th>
                   <th rowSpan={2} className="px-2 py-2.5 whitespace-nowrap sticky top-0 z-10 bg-white border-b border-stone-200 text-center align-middle">사회</th>
                   <th rowSpan={2} className="px-2 py-2.5 whitespace-nowrap sticky top-0 z-10 bg-white border-b border-stone-200 text-center align-middle">과학</th>
@@ -202,7 +209,7 @@ export function AnalysisStep({
                   return (
                   <tr key={idx} className="group border-b border-stone-200 hover:bg-stone-100">
                     <td className="px-2 py-2.5 whitespace-nowrap sticky left-0 z-20 bg-white group-hover:bg-white min-w-[50px] max-w-[50px] border-r border-stone-200 text-center">{idx + 1}</td>
-                    <td className={`px-2 py-2.5 font-medium whitespace-nowrap sticky left-[50px] z-20 min-w-[80px] max-w-[80px] border-r border-stone-200 text-center ${highlightClass} ${hoverClass}`}>{row.id}</td>
+                    <td className={`px-2 py-2.5 font-medium whitespace-nowrap sticky left-[50px] z-20 min-w-[80px] max-w-[80px] border-r border-stone-200 text-center ${highlightClass} ${hoverClass}`}>{shownId(row.id)}</td>
                     <td className={`px-2 py-2.5 font-medium whitespace-nowrap sticky left-[130px] z-20 min-w-[80px] max-w-[80px] border-r border-stone-200 text-center shadow-[2px_0_5px_rgba(0,0,0,0.3)] ${nameHighlightClass} ${hoverClass}`}>{row.name}</td>
                     <td className="px-2 py-2.5 border-r border-stone-200 max-w-[250px] text-xs leading-relaxed break-words" title={row.completedBefore.join(", ")}>
                       {row.completedBefore.length > 0 ? row.completedBefore.join(", ") : <span className="text-stone-500">-</span>}

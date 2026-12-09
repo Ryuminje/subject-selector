@@ -9,12 +9,15 @@ import { ElectiveChangeTable } from "./ElectiveChangeTable";
 import { LockedSubjectsCard } from "./LockedSubjectsCard";
 import { changeSubjectOptionsOf } from "../lib/subjectMatch";
 import { makeFileIdResolver } from "../lib/semester";
+import { makeIdLookup, makeShownId, type IdMode } from "../lib/rosterView";
 import { useYearData } from "../../year-data/YearDataContext";
 import { CHANGE_OFFSETS } from "../../year-data/lib/cohortStore";
 
 type AdjustmentLog = Record<string, { beforeStr: string; afterStr: string; status: 'success' | 'failed'; reason?: string; source?: 'applicant' | 'arbitrary'; pinned?: boolean; chain?: 3; warning?: string }[]>;
 
 interface ApplicationStepProps {
+  /** 맨 위 "학번 기준" — 표시와 순서만 바뀌고 저장되는 학번은 파일의 학번 */
+  idMode: IdMode;
   changeActiveGrade: ChangeGradeKey;
   setChangeActiveGrade: (grade: ChangeGradeKey) => void;
   electiveChanges: Record<string, ElectiveChange[]>;
@@ -40,6 +43,7 @@ interface ApplicationStepProps {
 }
 
 export function ApplicationStep({
+  idMode,
   changeActiveGrade,
   setChangeActiveGrade,
   electiveChanges,
@@ -81,6 +85,12 @@ export function ApplicationStep({
     () => makeFileIdResolver(parsedSampleData[changeActiveGrade] || [], roster, workYear - CHANGE_OFFSETS[changeActiveGrade]),
     [parsedSampleData, roster, workYear, changeActiveGrade],
   );
+  const shownId = makeShownId(
+    parsedSampleData[changeActiveGrade] || [],
+    makeIdLookup(roster, workYear - CHANGE_OFFSETS[changeActiveGrade]),
+    idMode,
+  );
+  const byShownId = (a: string, b: string) => shownId(a).localeCompare(shownId(b), undefined, { numeric: true });
   const nameOfStudent = (fileId: string) => (parsedSampleData[changeActiveGrade] || []).find((s) => String(s.id) === fileId)?.name || undefined;
   /** 명단에서 학번을 못 찾으면 null(→ 전체 과목을 보여 준다) */
   const subjectsOfStudent = (studentId: string) => ownSubjects.get(resolveStudentId(studentId)) ?? null;
@@ -142,6 +152,7 @@ export function ApplicationStep({
             subjectsOfStudent={subjectsOfStudent}
             resolveStudentId={resolveStudentId}
             nameOfStudent={nameOfStudent}
+            shownId={shownId}
             title="변경 신청 입력(신청자)"
             titleColorClass="text-stone-800"
             changeActiveGrade={changeActiveGrade}
@@ -157,6 +168,7 @@ export function ApplicationStep({
             subjectsOfStudent={subjectsOfStudent}
             resolveStudentId={resolveStudentId}
             nameOfStudent={nameOfStudent}
+            shownId={shownId}
             title="인원 균등 분배를 위한 임의 변경"
             titleColorClass="text-emerald-700"
             changeActiveGrade={changeActiveGrade}
@@ -261,10 +273,10 @@ export function ApplicationStep({
                   }
                   const studentsUpper = Array.from(new Set(
                     Object.entries(adjustmentLog).filter(([sid, entries]) => gradeStudentIds.has(sid) && entries.some(e => e.source === 'applicant')).map(([sid]) => sid)
-                  )).sort((a, b) => String(a).localeCompare(String(b)));
+                  )).sort(byShownId);
                   const studentsLower = Array.from(new Set(
                     Object.entries(adjustmentLog).filter(([sid, entries]) => gradeStudentIds.has(sid) && entries.some(e => e.source === 'arbitrary')).map(([sid]) => sid)
-                  )).sort((a, b) => String(a).localeCompare(String(b)));
+                  )).sort(byShownId);
 
                   if (studentsUpper.length === 0 && studentsLower.length === 0) {
                     return (
@@ -291,7 +303,7 @@ export function ApplicationStep({
 
                       return (
                         <tr key={studentId} className="border-b border-stone-200 hover:bg-stone-50">
-                          <td className="px-4 py-3 text-center border-r border-stone-300 font-medium">{studentId}</td>
+                          <td className="px-4 py-3 text-center border-r border-stone-300 font-medium">{shownId(studentId)}</td>
                           <td className="px-4 py-3 text-center border-r border-stone-300">{studentName}</td>
                           <td className="px-4 py-3">
                             {filteredLogs.length > 0 ? (

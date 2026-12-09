@@ -3,7 +3,7 @@ import type { ChangeGradeKey, GradeStringArrays, Step6Row, TimetableData } from 
 import type { StudentTimeData } from "../../../types";
 import { sameSubject } from "../lib/subjectMatch";
 import { splitIntoColumns } from "../lib/sectionSplit";
-import { displayIdOf, makeIdLookup, sortForDisplay, type IdMode, type SortMode } from "../lib/rosterView";
+import { displayIdOf, makeIdLookup, makeShownId, sortForDisplay,type IdMode, type SortMode } from "../lib/rosterView";
 import type { RosterStudent } from "../../year-data/lib/roster";
 
 interface AdjustmentLogEntry {
@@ -22,7 +22,7 @@ const thinBorder = {
 };
 
 /** 내려받는 파일 이름에 붙이는 시각 — 2026년 11월 28일 오후 11:35 → "261128-2335" */
-const fileStamp = () => {
+export const fileStamp = () => {
   const now = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
   return `${p(now.getFullYear() % 100)}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`;
@@ -36,10 +36,8 @@ export function useChangeExports(
   timeSlots: GradeStringArrays,
   classCols: GradeStringArrays,
   adjustmentLogByGrade: Record<ChangeGradeKey, Record<string, AdjustmentLogEntry[]>>,
-  electiveChanges: Record<string, any[]>,
-  electiveChangesArbitrary: Record<string, any[]>,
   step6Data: Step6Row[],
-  /** 타임별 명단 엑셀의 학번 기준·정렬(화면과 같은 설정). 반 배치에는 영향이 없다. */
+  /** 엑셀의 학번 기준과 타임별 명단 정렬(화면과 같은 설정). 반 배치에는 영향이 없다. */
   rosterView: { idMode: IdMode; sortMode: SortMode; roster: RosterStudent[]; cohort?: number } = { idMode: "file", sortMode: "id", roster: [] },
   /** 지금 보는 학기 이름("1학기"/"2학기") — 내려받는 파일 이름에 넣는다 */
   semesterLabel = "",
@@ -341,6 +339,9 @@ export function useChangeExports(
         });
       });
 
+      // 반 배치는 위에서 끝났다. 칸 안의 순서와 학번만 화면에서 고른 학번 기준으로 바꾼다.
+      const idOf = (s: { id: string }) => displayIdOf(s.id, idLookup, rosterView.idMode);
+
       cols.forEach(col => {
         const teacher = gTimetable[timeSlot]?.[col]?.teacher || "-";
         const subjectRaw = gTimetable[timeSlot]?.[col]?.subject;
@@ -349,7 +350,7 @@ export function useChangeExports(
         const match = subjectRaw.match(/^(.*?)([\d\s]*)$/);
         const baseSubject = match ? match[1].trim() : subjectRaw;
 
-        const students = colStudents[col] || [];
+        const students = sortForDisplay(colStudents[col] || [], idOf, "id");
 
         let gradeStr = "";
         let classStr = "";
@@ -375,7 +376,7 @@ export function useChangeExports(
           row.push(students[i] ? students[i].name : "");
         }
         for (let i = 0; i < 34; i++) {
-          row.push(students[i] ? students[i].id : "");
+          row.push(students[i] ? idOf(students[i]) : "");
         }
 
         tempRows.push({
@@ -418,28 +419,30 @@ export function useChangeExports(
     const adjustmentLog = adjustmentLogByGrade[grade];
     const gradeNum = grade === 'grade2' ? '2' : '3';
 
-    const dataApplicant = electiveChanges[grade] || [];
-    const studentsApplicant = Array.from(new Set(dataApplicant.map(d => d.studentId))).filter(id => id).sort((a, b) => String(a).localeCompare(String(b)));
+    // 화면의 결과 표처럼 변경 기록(adjustmentLog)에서 학생을 뽑는다 — "확정"하면 신청 표는 비워지므로 신청 표에서 뽑으면 확정분이 빠진다.
+    const gradeStudents = parsedSampleData[grade] || [];
+    const nameById = new Map(gradeStudents.map(s => [String(s.id), s.name]));
+    const shownId = makeShownId(gradeStudents, idLookup, rosterView.idMode);
+    const studentIds = Object.keys(adjustmentLog)
+      .filter(id => nameById.has(id))
+      .sort((a, b) => shownId(a).localeCompare(shownId(b), undefined, { numeric: true }));
 
-    const dataArbitrary = electiveChangesArbitrary[grade] || [];
-    const studentsArbitrary = Array.from(new Set(dataArbitrary.map(d => d.studentId))).filter(id => id).sort((a, b) => String(a).localeCompare(String(b)));
-
-    const createSheet = (title: string, students: string[], dataSrc: any[], sourceFilter: string) => {
+    const createSheet = (title: string, sourceFilter: string) => {
       const rows: any[][] = [];
       const merges: any[] = [];
       let changeIndex = 1;
       let count = 0;
 
-      students.forEach(studentId => {
+      studentIds.forEach(studentId => {
         const logs = adjustmentLog[studentId] || [];
-        const studentName = dataSrc.find(d => d.studentId === studentId)?.studentName || "";
+        const studentName = nameById.get(studentId) || "";
         const validLogs = logs.filter(log => log.status === 'success' && log.source === sourceFilter);
 
         if (validLogs.length > 0) {
           validLogs.forEach((log, index) => {
             rows.push([
               index === 0 ? changeIndex : "",
-              index === 0 ? studentId : "",
+              index === 0 ? shownId(studentId) : "",
               index === 0 ? studentName : "",
               log.beforeStr,
               "→",
@@ -501,8 +504,8 @@ export function useChangeExports(
       return ws;
     };
 
-    const wsApplicant = createSheet(`${gradeNum}학년 2학기 수동 신청 변경 내역`, studentsApplicant, dataApplicant, 'applicant');
-    const wsArbitrary = createSheet(`${gradeNum}학년 2학기 인원 균등 분배 임의 변경 내역`, studentsArbitrary, dataArbitrary, 'arbitrary');
+    const wsApplicant = createSheet(`${gradeNum}학년 ${semesterLabel} 수동 신청 변경 내역`, 'applicant');
+    const wsArbitrary = createSheet(`${gradeNum}학년 ${semesterLabel} 인원 균등 분배 임의 변경 내역`, 'arbitrary');
 
     if (!wsApplicant && !wsArbitrary) {
       alert("다운로드할 변경 내역이 없습니다.");
@@ -628,13 +631,14 @@ export function useChangeExports(
     const timeSlotsForGrade = timeSlots[changeActiveGrade] || [];
 
     aoa.push([
-      "순번", "학번", "이름", "과거 이수 과목", "2학기 과목", ...timeSlotsForGrade.slice(1).map(() => ""), "기초과목", "사회", "과학", "비고(중복/위계)"
+      "순번", "학번", "이름", "과거 이수 과목", `${semesterLabel} 과목`,...timeSlotsForGrade.slice(1).map(() => ""), "기초과목", "사회", "과학", "비고(중복/위계)"
     ]);
     aoa.push([
       "", "", "", "", ...timeSlotsForGrade, "", "", "", ""
     ]);
 
-    step6Data.forEach((student, idx) => {
+    const shownId = makeShownId(step6Data, idLookup, rosterView.idMode);
+    sortForDisplay(step6Data, (r) => shownId(r.id), "id").forEach((student, idx) => {
       const remarks: string[] = [];
       if (student.basicCount >= 10) remarks.push("기초과목 최대학점 초과");
       if (student.duplicateSubjects?.length) remarks.push(`중복: ${student.duplicateSubjects.join(", ")}`);
@@ -643,7 +647,7 @@ export function useChangeExports(
 
       aoa.push([
         idx + 1,
-        student.id,
+        shownId(student.id),
         student.name,
         student.completedBefore.join(", "),
         ...timeSlotsForGrade.map(slot => student.currentSubjectsMap?.[slot] || ""),
