@@ -1,0 +1,580 @@
+// 요일·교시 배치 계산기. 순수 함수(화면·DOM 없음) — Web Worker 와 node(npx jiti) 양쪽에서 돕니다.
+//
+// 배치하는 것(한 학기씩):
+//  - L: 반 수업 1시간(지정·교차이수, 타임 밖 구획, 공강). 반의 고정 칸에는 그 칸 내용이 받아 주는 과목만(fixedAllows).
+//    pin(공강·과목 지정) 시간은 그 칸 하나만 domain 으로 가져 움직이지 않는다.
+//  - H: 선택 타임 1시간. 학년 전체 반과 그 타임의 교사 모두가 같은 칸을 씀. 그 학년 어느 반이라도 고정 칸이면 못 놓음.
+//  - B: 타임 안 구획 수업 1시간(예: 체육/진로). 반→타임은 정해져 있고, 타임의 몇 번째 시간인지만 고름.
+// 방법: 빠듯한 것부터 넣는 첫 배치 → 담금질(옮기기·맞바꾸기). 반드시 지킬 것 위반은 1건에 HARD 점, 원칙은 중요도(1~3)점.
+// ponytail: 담금질 한 가지뿐. 반드시 지킬 것 위반이 band-sim 수준에서 0이 안 되면 OR-Tools(CP-SAT)로 바꿀지 사용자에게 묻기로 함.
+
+import { fixedAllows, fixedOf, frameSlots, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
+
+export const HARD = 1000;
+
+export interface SolveInput {
+  units: Unit[]; // 한 학기 것만
+  st: Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "fixedSubjects" | "assign" | "limits" | "principles">;
+  classes: Record<Grade, number>;
+  seed: number;
+  iterations: number;
+}
+export interface SolveProgress {
+  iter: number;
+  total: number;
+  best: number;
+  bestHard: number;
+}
+export interface SolveOutput {
+  slots: Record<string, string[]>; // Unit.key → 칸들
+  times: Record<string, string[]>; // `${grade}|${time}` → 칸들
+  hard: number;
+  soft: number;
+  ms: number;
+}
+
+const enum K { L, H, B }
+
+function rng(seed: number) {
+  let a = seed >>> 0 || 1;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, shouldStop?: () => boolean): SolveOutput {
+  const t0 = Date.now();
+  const { st, units } = inp;
+  const rand = rng(inp.seed);
+  const ri = (n: number) => Math.floor(rand() * n);
+
+  // ── 칸 ──
+  const slotNames = frameSlots(st.frame);
+  const S = slotNames.length;
+  const sIdx = new Map(slotNames.map((s, i) => [s, i]));
+  const days = st.frame.days;
+  const D = days.length;
+  const dayOf = new Int8Array(S);
+  const perOf = new Int8Array(S);
+  slotNames.forEach((s, i) => {
+    const d = days.findIndex((x) => s.startsWith(x));
+    dayOf[i] = d;
+    perOf[i] = Number(s.slice(days[d].length));
+  });
+  const isAm = (s: number) => perOf[s] <= st.frame.lunchAfter;
+  const idxs = (names: Iterable<string>) => [...names].map((n) => sIdx.get(n)).filter((x): x is number => x !== undefined);
+  const allSlots = slotNames.map((_, i) => i);
+
+  // ── 원칙 가중치 ──
+  const w = (k: PrincipleKey) => (st.principles[k]?.on ? st.principles[k].weight : 0);
+  const W = { triple: w("noTriple"), tco: w("teacherClassOnce"), cso: w("classSubjectOnce"), timeOnce: w("timeOnce"), amPm: w("amPm"), clump: w("noClump") };
+
+  // ── 교사·반·과목 번호 ──
+  const teacherIds = new Map<string, number>();
+  const tid = (u: Unit) => {
+    const n = st.assign[u.key]?.trim();
+    if (!n) return -1;
+    if (!teacherIds.has(n)) teacherIds.set(n, teacherIds.size);
+    return teacherIds.get(n)!;
+  };
+  const blockedIdx = (u: Unit) => new Set(idxs(st.limits[st.assign[u.key]?.trim() ?? ""]?.blocked ?? []));
+  const classIds = new Map<string, number>();
+  const classGrade: number[] = [];
+  const cid = (g: Grade, k: number) => {
+    const key = `${g}-${k}`;
+    if (!classIds.has(key)) {
+      classIds.set(key, classIds.size);
+      classGrade.push(g);
+    }
+    return classIds.get(key)!;
+  };
+  const subjIds = new Map<string, number>();
+  const sid = (s: string) => (subjIds.has(s) ? subjIds.get(s)! : (subjIds.set(s, subjIds.size), subjIds.size - 1));
+
+  // 학년별 타임
+  const timeKeys: string[] = []; // `${g}|${T}`
+  const timeHours: number[] = [];
+  const timeGrade: number[] = [];
+  const tkOf = new Map<string, number>();
+  for (const u of units)
+    if (u.time && !tkOf.has(`${u.grade}|${u.time}`)) {
+      tkOf.set(`${u.grade}|${u.time}`, timeKeys.length);
+      timeKeys.push(`${u.grade}|${u.time}`);
+      timeHours.push(u.hours);
+      timeGrade.push(u.grade);
+    }
+  for (const g of [1, 2, 3] as Grade[]) if (units.some((u) => u.grade === g && u.cls)) for (let k = 1; k <= inp.classes[g]; k++) cid(g, k);
+
+  // ── 사건(event) ──
+  const kind: number[] = [];
+  const slot: number[] = []; // L·H
+  const evUnit: number[] = []; // 수업 index(H 는 -1)
+  const evTeacher: number[] = []; // L·B: 교사, H: -1
+  const evClass: number[] = []; // L·B
+  const evSubj: number[] = [];
+  const evTk: number[] = []; // H·B: 타임
+  const hIdx: number[] = []; // H: 타임의 몇 번째 시간(고정), B: 그 타임의 몇 번째 시간에 듣는지(바뀜)
+  const domain: number[][] = [];
+  const timeH: number[][] = timeKeys.map(() => []); // tk → H 사건들(순서 = 시간 번호)
+  const timeTeachers: number[][] = timeKeys.map(() => []); // tk → 선택 칸 교사들(중복 = 한 타임에 두 칸)
+  const timeBlocked: Set<number>[] = timeKeys.map(() => new Set());
+  const timeB: number[][] = timeKeys.map(() => []); // tk → B 사건들
+
+  const gradeSlotsOf = (g: Grade) => {
+    const fixed = new Set<string>();
+    for (let k = 1; k <= inp.classes[g]; k++) fixedOf(st, g, k).forEach((s) => fixed.add(s));
+    return allSlots.filter((i) => !fixed.has(slotNames[i]));
+  };
+
+  units.forEach((u, ui) => {
+    if (u.time) {
+      const tk = tkOf.get(`${u.grade}|${u.time}`)!;
+      const t = tid(u);
+      if (t >= 0) timeTeachers[tk].push(t);
+      blockedIdx(u).forEach((i) => timeBlocked[tk].add(i));
+      return;
+    }
+    if (!u.cls) return;
+    const t = tid(u);
+    const tk = u.band ? tkOf.get(`${u.grade}|${u.band}`) : undefined;
+    const c = cid(u.grade, u.cls);
+    const fixed = new Set(fixedOf(st, u.grade, u.cls));
+    let dom = allSlots.filter((i) => !fixed.has(slotNames[i]) || fixedAllows(st, u.grade, u.cls!, slotNames[i], u.subject));
+    const pins = tk === undefined ? idxs(u.pin ?? []) : [];
+    const bl = blockedIdx(u);
+    const free = dom.filter((i) => !bl.has(i));
+    if (free.length) dom = free;
+    if (!dom.length) dom = allSlots;
+    for (let h = 0; h < u.hours; h++) {
+      const e = kind.length;
+      evUnit.push(ui);
+      evTeacher.push(t);
+      evClass.push(c);
+      evSubj.push(sid(u.subject));
+      slot.push(-1);
+      if (tk !== undefined) {
+        kind.push(K.B);
+        evTk.push(tk);
+        hIdx.push(0);
+        domain.push([]);
+        timeB[tk].push(e);
+      } else {
+        kind.push(K.L);
+        evTk.push(-1);
+        hIdx.push(-1);
+        domain.push(h < pins.length ? [pins[h]] : dom);
+      }
+    }
+  });
+  timeKeys.forEach((_, tk) => {
+    let dom = gradeSlotsOf(timeGrade[tk] as Grade);
+    const free = dom.filter((i) => !timeBlocked[tk].has(i));
+    if (free.length >= timeHours[tk]) dom = free;
+    if (!dom.length) dom = allSlots;
+    for (let h = 0; h < timeHours[tk]; h++) {
+      const e = kind.length;
+      kind.push(K.H);
+      slot.push(-1);
+      evUnit.push(-1);
+      evTeacher.push(-1);
+      evClass.push(-1);
+      evSubj.push(-1);
+      evTk.push(tk);
+      hIdx.push(h);
+      domain.push(dom);
+      timeH[tk].push(e);
+    }
+  });
+  const teacherNames: string[] = [];
+  for (const [n, t] of teacherIds) teacherNames[t] = n;
+  const E = kind.length;
+  const T = teacherIds.size;
+  const C = classIds.size;
+  const NS = subjIds.size;
+  const TK = timeKeys.length;
+  const inDom = domain.map((d) => {
+    const b = new Uint8Array(S);
+    d.forEach((i) => (b[i] = 1));
+    return b;
+  });
+
+  const slotOf = (e: number) => (kind[e] === K.B ? slot[timeH[evTk[e]][hIdx[e]] ?? timeH[evTk[e]][0]] : slot[e]);
+
+  // 교사별·반별·학년별 사건 목록
+  const tEvents: number[][] = Array.from({ length: T }, () => []);
+  const cL: number[][] = Array.from({ length: C }, () => []);
+  const cB: number[][] = Array.from({ length: C }, () => []);
+  const gH: number[][] = [[], [], [], []];
+  const gClasses: number[][] = [[], [], [], []];
+  for (let c = 0; c < C; c++) gClasses[classGrade[c]].push(c);
+  for (let e = 0; e < E; e++) {
+    if (kind[e] === K.H) {
+      gH[timeGrade[evTk[e]]].push(e);
+      for (const t of timeTeachers[evTk[e]]) tEvents[t].push(e);
+    } else {
+      if (evTeacher[e] >= 0) tEvents[evTeacher[e]].push(e);
+      (kind[e] === K.L ? cL : cB)[evClass[e]].push(e);
+    }
+  }
+  const blocked = teacherNames.map((n) => {
+    const b = new Uint8Array(S);
+    idxs(st.limits[n]?.blocked ?? []).forEach((i) => (b[i] = 1));
+    return b;
+  });
+  const maxDay = teacherNames.map((n) => st.limits[n]?.maxPerDay ?? 99);
+  const timeTeacherSet = timeTeachers.map((ts) => [...new Set(ts)]);
+  const timeBTeachers = timeB.map((bs) => [...new Set(bs.map((e) => evTeacher[e]).filter((t) => t >= 0))]);
+
+  // ── 비용 ──
+  const cnt = new Int16Array(S);
+  const dc = new Int16Array(Math.max(D * C, D * NS, TK * 64, TK * D, 1));
+  const touched: number[] = [];
+  const bump = (i: number) => {
+    if (dc[i]++ === 0) touched.push(i);
+    return dc[i];
+  };
+  const clearDc = () => {
+    for (const i of touched) dc[i] = 0;
+    touched.length = 0;
+  };
+  let hardPart = 0;
+
+  /** cnt 기준, 같은 날 이어진 칸(점심 포함 이어짐) 중 3칸째부터 1점 */
+  function runs(): number {
+    let pen = 0;
+    let run = 0;
+    for (let s = 0; s < S; s++) {
+      if (s > 0 && dayOf[s] !== dayOf[s - 1]) run = 0;
+      run = cnt[s] > 0 ? run + 1 : 0;
+      if (run >= 3) pen++;
+    }
+    return pen;
+  }
+
+  const perDay = new Int16Array(D);
+  function teacherCost(t: number): number {
+    cnt.fill(0);
+    for (const e of tEvents[t]) cnt[slotOf(e)]++;
+    let hard = 0;
+    perDay.fill(0);
+    for (let s = 0; s < S; s++) {
+      if (cnt[s] > 1) hard += cnt[s] - 1;
+      if (cnt[s] && blocked[t][s]) hard += cnt[s];
+      perDay[dayOf[s]] += cnt[s];
+    }
+    for (let d = 0; d < D; d++) if (perDay[d] > maxDay[t]) hard += perDay[d] - maxDay[t];
+    let soft = 0;
+    if (W.triple) soft += W.triple * runs();
+    if (W.tco) {
+      for (const e of tEvents[t]) if (kind[e] !== K.H && bump(dayOf[slotOf(e)] * C + evClass[e]) > 1) soft += W.tco;
+      clearDc();
+    }
+    hardPart = hard;
+    return soft;
+  }
+
+  function classCost(c: number): number {
+    cnt.fill(0);
+    for (const e of cL[c]) cnt[slot[e]]++;
+    for (const e of gH[classGrade[c]]) cnt[slot[e]]++;
+    let hard = 0;
+    for (let s = 0; s < S; s++) if (cnt[s] > 1) hard += cnt[s] - 1;
+    // 같은 타임 안 구획 시간이 겹치면(구획 학점이 타임 시수보다 많으면) 위반
+    for (const e of cB[c]) if (bump(evTk[e] * 64 + hIdx[e]) > 1) hard++;
+    clearDc();
+    let soft = 0;
+    if (W.cso) {
+      for (const e of cL[c]) if (bump(dayOf[slot[e]] * NS + evSubj[e]) > 1) soft += W.cso;
+      for (const e of cB[c]) if (bump(dayOf[slotOf(e)] * NS + evSubj[e]) > 1) soft += W.cso;
+      clearDc();
+    }
+    if (W.amPm) {
+      // 주 3시간 이상 과목이 오전만·오후만이면 1점
+      const am = new Map<number, number>();
+      const pm = new Map<number, number>();
+      for (const e of cL[c]) {
+        const m = isAm(slot[e]) ? am : pm;
+        m.set(evSubj[e], (m.get(evSubj[e]) ?? 0) + 1);
+      }
+      for (const [s, a] of am) if (a >= 3 && !pm.get(s)) soft += W.amPm;
+      for (const [s, p] of pm) if (p >= 3 && !am.get(s)) soft += W.amPm;
+    }
+    hardPart = hard;
+    return soft;
+  }
+
+  function gradeCost(g: number): number {
+    const hs = gH[g];
+    if (!hs.length) return 0;
+    let soft = 0;
+    if (W.timeOnce) {
+      for (const e of hs) if (bump(evTk[e] * D + dayOf[slot[e]]) > 1) soft += W.timeOnce;
+      clearDc();
+    }
+    if (W.amPm)
+      for (let tk = 0; tk < TK; tk++) {
+        if (timeGrade[tk] !== g || timeH[tk].length < 2) continue;
+        const am = timeH[tk].filter((x) => isAm(slot[x])).length;
+        if (am === 0 || am === timeH[tk].length) soft += W.amPm;
+      }
+    if (W.clump) {
+      cnt.fill(0);
+      for (const e of hs) cnt[slot[e]]++;
+      soft += W.clump * runs();
+    }
+    return soft;
+  }
+
+  // 비용은 [반드시 지킬 것 위반 수, 원칙 점수] 두 갈래로 따로 보관. 담금질 중에는 위반 1건의 무게(hardW)를 서서히 올린다
+  const tCost = new Float64Array(T);
+  const tHard = new Float64Array(T);
+  const cCost = new Float64Array(C);
+  const cHard = new Float64Array(C);
+  const gCost = new Float64Array(4);
+  let totH = 0;
+  let totS = 0;
+  const recalcAll = () => {
+    totH = 0;
+    totS = 0;
+    for (let t = 0; t < T; t++) {
+      totS += tCost[t] = teacherCost(t);
+      totH += tHard[t] = hardPart;
+    }
+    for (let c = 0; c < C; c++) {
+      totS += cCost[c] = classCost(c);
+      totH += cHard[c] = hardPart;
+    }
+    for (let g = 1; g <= 3; g++) totS += gCost[g] = gradeCost(g);
+  };
+
+  // 한 번의 움직임이 건드리는 것들
+  const affT = new Set<number>();
+  const affC = new Set<number>();
+  const affG = new Set<number>();
+  const touch = (e: number) => {
+    if (kind[e] === K.H) {
+      const tk = evTk[e];
+      affG.add(timeGrade[tk]);
+      gClasses[timeGrade[tk]].forEach((c) => affC.add(c));
+      timeTeacherSet[tk].forEach((t) => affT.add(t));
+      timeBTeachers[tk].forEach((t) => affT.add(t));
+    } else {
+      if (evTeacher[e] >= 0) affT.add(evTeacher[e]);
+      affC.add(evClass[e]);
+    }
+  };
+  let oldH = 0;
+  const oldCost = () => {
+    let s = 0;
+    oldH = 0;
+    affT.forEach((t) => ((s += tCost[t]), (oldH += tHard[t])));
+    affC.forEach((c) => ((s += cCost[c]), (oldH += cHard[c])));
+    affG.forEach((g) => (s += gCost[g]));
+    return s;
+  };
+  const newT = new Map<number, [number, number]>();
+  const newC = new Map<number, [number, number]>();
+  const newG = new Map<number, number>();
+  let newH = 0;
+  const newCost = () => {
+    let s = 0;
+    newH = 0;
+    newT.clear();
+    newC.clear();
+    newG.clear();
+    affT.forEach((t) => {
+      const v = teacherCost(t);
+      newT.set(t, [v, hardPart]);
+      s += v;
+      newH += hardPart;
+    });
+    affC.forEach((c) => {
+      const v = classCost(c);
+      newC.set(c, [v, hardPart]);
+      s += v;
+      newH += hardPart;
+    });
+    affG.forEach((g) => {
+      const v = gradeCost(g);
+      newG.set(g, v);
+      s += v;
+    });
+    return s;
+  };
+  const commit = () => {
+    newT.forEach(([v, h], t) => {
+      tCost[t] = v;
+      tHard[t] = h;
+    });
+    newC.forEach(([v, h], c) => {
+      cCost[c] = v;
+      cHard[c] = h;
+    });
+    newG.forEach((v, g) => (gCost[g] = v));
+  };
+  const clearAff = () => {
+    affT.clear();
+    affC.clear();
+    affG.clear();
+  };
+
+  // ── 첫 배치: 일단 아무 데나 놓고, 타임 → 반 수업(쓸 수 있는 칸이 적은 것부터) 순서로 비용이 가장 작은 칸에 다시 놓는다 ──
+  for (let e = 0; e < E; e++) if (kind[e] !== K.B) slot[e] = domain[e][ri(domain[e].length)];
+  const groupIdx = new Map<string, number>();
+  for (let e = 0; e < E; e++)
+    if (kind[e] === K.B) {
+      const k = `${evClass[e]}|${evTk[e]}`;
+      const i = groupIdx.get(k) ?? 0;
+      hIdx[e] = i % Math.max(1, timeHours[evTk[e]]);
+      groupIdx.set(k, i + 1);
+    }
+  recalcAll();
+  const place = (e: number) => {
+    clearAff();
+    touch(e);
+    const beforeS = oldCost();
+    const before = beforeS + HARD * oldH;
+    let bestV = Infinity;
+    let bestS = slot[e];
+    let ties = 0;
+    for (const s of domain[e]) {
+      slot[e] = s;
+      const v = newCost() + HARD * newH - before;
+      if (v < bestV) {
+        bestV = v;
+        bestS = s;
+        ties = 1;
+      } else if (v === bestV && ri(++ties) === 0) bestS = s;
+    }
+    slot[e] = bestS;
+    newCost();
+    commit();
+  };
+  const order = [...Array(E).keys()].filter((e) => kind[e] !== K.B);
+  const load = (e: number) => (evTeacher[e] >= 0 ? tEvents[evTeacher[e]].length : 0);
+  order.sort((a, b) => (kind[b] === K.H ? 1 : 0) - (kind[a] === K.H ? 1 : 0) || domain[a].length - domain[b].length || load(b) - load(a));
+  for (const e of order) place(e);
+  recalcAll();
+
+  // ── 담금질 ──
+  const Ls = order.filter((e) => kind[e] === K.L);
+  const Hs = order.filter((e) => kind[e] === K.H);
+  const Bs = [...Array(E).keys()].filter((e) => kind[e] === K.B);
+  let bestH = totH;
+  let bestS = totS;
+  let bestSlot = slot.slice();
+  let bestIdx = hIdx.slice();
+  const N = inp.iterations;
+  const T0 = 30;
+  const T1 = 0.05;
+  const changed: Array<[number, number, 0 | 1]> = []; // [사건, 옛 값, 0=칸 1=타임 안 시간]
+  const set = (e: number, v: number, which: 0 | 1) => {
+    changed.push([e, which ? hIdx[e] : slot[e], which]);
+    if (which) hIdx[e] = v;
+    else slot[e] = v;
+  };
+  for (let it = 0; it < N; it++) {
+    if ((it & 4095) === 0) {
+      onProgress?.({ iter: it, total: totH * HARD + totS, best: bestH * HARD + bestS, bestHard: bestH });
+      if (shouldStop?.()) break;
+    }
+    if (totH === 0 && totS === 0) break;
+    const temp = T0 * Math.pow(T1 / T0, it / N);
+    const hardW = 20 * Math.pow(HARD / 20, it / N);
+    clearAff();
+    changed.length = 0;
+    const r = rand();
+    if (r < 0.7 && Ls.length) {
+      // 반 수업 옮기기(그 칸에 같은 반 수업이 있으면 맞바꿈)
+      const e = Ls[ri(Ls.length)];
+      const s = domain[e][ri(domain[e].length)];
+      if (s === slot[e]) continue;
+      touch(e);
+      const other = cL[evClass[e]].find((f) => f !== e && slot[f] === s && inDom[f][slot[e]]);
+      if (other !== undefined) {
+        touch(other);
+        set(other, slot[e], 0);
+      }
+      set(e, s, 0);
+    } else if (r < 0.88 && Hs.length) {
+      // 타임 한 시간 옮기기(그 칸에 같은 학년 타임이 있으면 맞바꿈)
+      const e = Hs[ri(Hs.length)];
+      const s = domain[e][ri(domain[e].length)];
+      if (s === slot[e]) continue;
+      touch(e);
+      const g = timeGrade[evTk[e]];
+      const a = slot[e];
+      const other = gH[g].find((f) => f !== e && slot[f] === s && inDom[f][a]);
+      if (other !== undefined) {
+        touch(other);
+        set(other, a, 0);
+      } else
+        // 그 칸에 있던 이 학년 반 수업들을 원래 칸으로 보내 반 겹침을 만들지 않는다
+        for (const c of gClasses[g])
+          for (const f of cL[c])
+            if (slot[f] === s && inDom[f][a]) {
+              touch(f);
+              set(f, a, 0);
+            }
+      set(e, s, 0);
+    } else if (Bs.length) {
+      // 구획: 타임 안에서 몇 번째 시간에 듣는지 바꾸기
+      const e = Bs[ri(Bs.length)];
+      const H = timeHours[evTk[e]];
+      if (H < 2) continue;
+      const j = (hIdx[e] + 1 + ri(H - 1)) % H;
+      touch(e);
+      const other = cB[evClass[e]].find((f) => f !== e && evTk[f] === evTk[e] && hIdx[f] === j);
+      if (other !== undefined) {
+        touch(other);
+        set(other, hIdx[e], 1);
+      }
+      set(e, j, 1);
+    } else continue;
+    const dS = newCost() - oldCost();
+    const dH = newH - oldH;
+    const delta = hardW * dH + dS;
+    if (delta <= 0 || rand() < Math.exp(-delta / temp)) {
+      commit();
+      totH += dH;
+      totS += dS;
+      if (totH < bestH || (totH === bestH && totS < bestS)) {
+        bestH = totH;
+        bestS = totS;
+        bestSlot = slot.slice();
+        bestIdx = hIdx.slice();
+      }
+    } else
+      for (let i = changed.length - 1; i >= 0; i--) {
+        const [e, v, which] = changed[i];
+        if (which) hIdx[e] = v;
+        else slot[e] = v;
+      }
+  }
+  for (let e = 0; e < E; e++) {
+    slot[e] = bestSlot[e];
+    hIdx[e] = bestIdx[e];
+  }
+  recalcAll();
+  const hard = totH;
+
+  // ── 결과 ──
+  const out: SolveOutput = { slots: {}, times: {}, hard, soft: totS, ms: Date.now() - t0 };
+  timeKeys.forEach((key, tk) => (out.times[key] = timeH[tk].map((e) => slotNames[slot[e]])));
+  for (let e = 0; e < E; e++) if (kind[e] !== K.H) (out.slots[units[evUnit[e]].key] ??= []).push(slotNames[slotOf(e)]);
+  for (const u of units) if (u.time) out.slots[u.key] = out.times[`${u.grade}|${u.time}`] ?? [];
+  onProgress?.({ iter: N, total: hard * HARD + totS, best: hard * HARD + totS, bestHard: hard });
+  return out;
+}
+
+/** 계산에 쓴 입력의 지문(입력이 바뀌었는지 보려는 것) */
+export function inputSig(inp: Pick<SolveInput, "units" | "st" | "classes">): string {
+  const txt = JSON.stringify([inp.units.map((u) => [u.key, u.hours, u.band ?? "", u.pin?.join() ?? ""]), inp.st.frame, inp.st.classFixed, inp.st.fixedSpec ?? {}, inp.st.classFixedSpec ?? {}, inp.st.fixedSubjects, inp.st.assign, inp.st.limits, inp.st.principles, inp.classes]);
+  let h = 5381;
+  for (let i = 0; i < txt.length; i++) h = (Math.imul(h, 33) ^ txt.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}

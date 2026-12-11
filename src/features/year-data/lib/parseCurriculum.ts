@@ -175,6 +175,7 @@ export function parseCurriculumRows(json: unknown[][], activeGrade: GradeKey): P
                   category: broadCat,
                   detailedCategory: category,
                   isSplit: individualSubjects.length > 1,
+                  ...(individualSubjects.length > 1 ? { splitWith: individualSubjects.filter((s) => s.length > 1) } : {}),
                   sem1: sem1ForGrade,
                   sem2: sem2ForGrade,
                 });

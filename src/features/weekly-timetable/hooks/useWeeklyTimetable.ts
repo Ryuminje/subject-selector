@@ -1,0 +1,96 @@
+"use client";
+
+// 요일·교시 배치 탭의 상태. 이 탭이 쓰는 저장소는 "weekly.year" 하나(작업 학년도마다 하나 — 저장하기/불러오기 파일에 자동 포함).
+// 다른 탭의 자료(편성표·선택과목 변경의 타임별 시간표·타임 배정 설정)는 읽기만 합니다.
+
+import { useCallback, useMemo } from "react";
+import type { GradeKey } from "../../../types";
+import { useYearData } from "../../year-data/YearDataContext";
+import { useCohortState } from "../../year-data/useCohortState";
+import { CHANGE_OFFSETS, GRADE_OFFSETS } from "../../year-data/lib/cohortStore";
+import { autoClassCounts } from "../../year-data/lib/classCount";
+import { changeStoreName } from "../../change-survey/lib/semester";
+import type { ChangeGradeKey, TimetableGradeData } from "../../change-survey/types";
+import { emptyGradeState, type SemesterSettings, type TimeAllocGradeState } from "../../time-allocation/types";
+import { applyFixed, bandTimeMap, buildUnits, norm, precheck, teacherLoads, type UnitSources, type TimetableSource } from "../lib/units";
+import { defaultYearState, type Grade, type Sem, type WeeklyYearState } from "../types";
+
+// 학년 자리 하나("y")에 offset 0 → 작업 학년도마다 값 하나
+const YEAR_OFFSETS = { y: 0 } as const;
+const GRADE_OF: Record<GradeKey, Grade> = { pre1: 1, grade1: 2, grade2: 3 };
+const CHANGE_GRADE: Record<ChangeGradeKey, Grade> = { grade2: 2, grade3: 3 };
+const noSlots = (): string[] => [];
+
+export function useWeeklyTimetable() {
+  const { designatedSubjects, selectedSubjectHours, roster, workYear } = useYearData();
+  const [view, setView] = useCohortState<"y", WeeklyYearState>("weekly.year", YEAR_OFFSETS, () => defaultYearState());
+  // 옛 저장값에 새 항목이 없을 수 있어 기본값 위에 덮는다
+  const state = useMemo<WeeklyYearState>(() => ({ ...defaultYearState(), ...view.y }), [view.y]);
+  const update = useCallback(
+    (fn: (s: WeeklyYearState) => WeeklyYearState) => setView((v) => ({ y: fn({ ...defaultYearState(), ...v.y }) })),
+    [setView],
+  );
+
+  const [tt1] = useCohortState<ChangeGradeKey, TimetableGradeData>(changeStoreName("s1", "timetableData"), CHANGE_OFFSETS, {});
+  const [tt2] = useCohortState<ChangeGradeKey, TimetableGradeData>(changeStoreName("s2", "timetableData"), CHANGE_OFFSETS, {});
+  const [sl1] = useCohortState<ChangeGradeKey, string[]>(changeStoreName("s1", "timeSlots"), CHANGE_OFFSETS, noSlots);
+  const [sl2] = useCohortState<ChangeGradeKey, string[]>(changeStoreName("s2", "timeSlots"), CHANGE_OFFSETS, noSlots);
+  const [alloc] = useCohortState<GradeKey, TimeAllocGradeState>("timeAlloc.grades", GRADE_OFFSETS, () => emptyGradeState());
+
+  const autoClasses = useMemo(() => {
+    const a = autoClassCounts(roster, workYear);
+    return { 1: undefined, 2: a.grade1?.count, 3: a.grade2?.count } as Record<Grade, number | undefined>;
+  }, [roster, workYear]);
+  const classes = useMemo<Record<Grade, number>>(
+    () => ({ 1: state.classes[1] ?? autoClasses[1] ?? 8, 2: state.classes[2] ?? autoClasses[2] ?? 8, 3: state.classes[3] ?? autoClasses[3] ?? 8 }),
+    [state.classes, autoClasses],
+  );
+
+  const { units: baseUnits, bandWrong } = useMemo(() => {
+    const designated = { 1: designatedSubjects.pre1, 2: designatedSubjects.grade1, 3: designatedSubjects.grade2 };
+    const categoryOf = new Map<string, string>();
+    for (const g of Object.keys(GRADE_OF) as GradeKey[])
+      for (const x of [...designatedSubjects[g], ...selectedSubjectHours[g]]) categoryOf.set(norm(x.subject), x.detailedCategory);
+
+    const timetables: TimetableSource[] = [];
+    for (const [sem, tt, sl] of [[1, tt1, sl1], [2, tt2, sl2]] as const)
+      for (const g of Object.keys(CHANGE_GRADE) as ChangeGradeKey[]) {
+        const data = tt[g];
+        if (data && Object.keys(data).length) timetables.push({ grade: CHANGE_GRADE[g], sem, slots: sl[g]?.length ? sl[g] : Object.keys(data), data });
+      }
+
+    // 타임 배정 설정은 그 학년을 실제로 배정했을 때(과목이 있을 때)만 쓴다 — 안 쓴 학년의 기본 설정("3학점 과목" 등)이 섞이지 않게
+    const settings = {} as Record<Grade, Partial<Record<Sem, SemesterSettings>>>;
+    const bandTime: NonNullable<UnitSources["bandTime"]> = {};
+    const bandWrong: string[] = [];
+    for (const g of Object.keys(GRADE_OF) as GradeKey[]) {
+      const s = alloc[g];
+      const by = s?.roster?.subjects?.length ? s.settingsBySemester ?? {} : {};
+      settings[GRADE_OF[g]] = { 1: by["1학기"] ?? by.__all__, 2: by["2학기"] ?? by.__all__ };
+      if (!s?.roster?.subjects?.length) continue;
+      for (const sem of [1, 2] as Sem[]) {
+        const key = by[`${sem}학기`] ? `${sem}학기` : by.__all__ ? "__all__" : "";
+        if (!key || !settings[GRADE_OF[g]][sem]?.common?.on) continue;
+        const r = bandTimeMap(s, key, GRADE_OF[g]);
+        (bandTime[GRADE_OF[g]] ??= {})[sem] = r.map;
+        bandWrong.push(...[...new Set(r.wrongGrade)].map((k) => `${GRADE_OF[g]}학년 ${sem}학기 반 키 ${k}`));
+      }
+    }
+    return { units: buildUnits({ designated, categoryOf, classes, timetables, settings, cross: state.cross, excluded: state.excluded, extra: state.extraSubjects, bandTime }), bandWrong };
+  }, [designatedSubjects, selectedSubjectHours, tt1, tt2, sl1, sl2, alloc, classes, state.cross, state.excluded, state.extraSubjects]);
+
+  // 고정 칸 내용(공강·과목 지정)을 반영한 수업 목록
+  const { frame, classFixed, fixedSpec, classFixedSpec, fixedSubjects } = state;
+  const units = useMemo(() => applyFixed(baseUnits, { frame, classFixed, fixedSpec, classFixedSpec, fixedSubjects }, classes), [baseUnits, frame, classFixed, fixedSpec, classFixedSpec, fixedSubjects, classes]);
+
+  const issues = useMemo(
+    () => [...precheck(units, state, classes), ...bandWrong.map((t) => ({ level: "경고" as const, text: `구획 타임 계산: 학년이 다른 ${t} — 타임 배정 탭 명단의 학번이 어느 해 것인지 확인 필요` }))],
+    [units, state, classes, bandWrong],
+  );
+  const loads = useMemo(() => teacherLoads(units, state.assign), [units, state.assign]);
+  const teachers = useMemo(() => [...new Set([...loads.map((l) => l.teacher), ...Object.keys(state.limits)])].sort((a, b) => a.localeCompare(b, "ko")), [loads, state.limits]);
+
+  return { state, update, units, issues, loads, teachers, classes, autoClasses, designatedSubjects, workYear };
+}
+
+export type WeeklyApi = ReturnType<typeof useWeeklyTimetable>;

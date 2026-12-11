@@ -51,6 +51,8 @@ export interface DesignatedSubject {
   category: SubjectCategory;
   detailedCategory: string;
   isSplit?: boolean;
+  /** 편성표 한 칸에 `A↔B`로 함께 적힌 과목 전부(교차이수 짝). isSplit 일 때만. 옛 저장 파일엔 없음. */
+  splitWith?: string[];
   sem1: number;
   sem2: number;
 }
