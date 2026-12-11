@@ -1,7 +1,7 @@
 // 수업 목록 만들기 + 배치 전 점검(필요조건). 순수 함수만 — 화면·저장과 무관.
 // 수업 목록 = 편성표 지정 과목 × 반 + 교차이수(A↔B) + 타임 배정의 구획 과목 + 선택과목 변경 탭의 타임별 시간표 칸.
 
-import type { DesignatedSubject } from "../../../types";
+import type { DesignatedSubject, SelectedSubjectHours } from "../../../types";
 import { defaultSemesterSettings, semesterKeyOf, type SemesterSettings, type TimeAllocGradeState } from "../../time-allocation/types";
 import { bandList, computeFixedBands, totalTimes } from "../../time-allocation/lib/bands";
 import { timeLabel } from "../../time-allocation/lib/studentRows";
@@ -28,11 +28,27 @@ export interface UnitSources {
   excluded: string[];
   /** ② 수업 목록에서 직접 추가한 반 수업. 그 학년에 같은 이름 과목이 이미 있으면 넣지 않음(교사 배정 키가 겹침) */
   extra?: ExtraSubject[];
+  /** 학년 전원이 듣는 선택과목(wholeGradeElectives) — 반마다 수업으로 넣음. 시수는 selectedHours(편성표 선택과목)에서 */
+  wholeGrade?: Partial<Record<Grade, WholeGrade[]>>;
+  selectedHours?: Partial<Record<Grade, SelectedSubjectHours[]>>;
   /** 구획 과목이 반마다 들어가는 타임: 학년 → 학기 → 반 번호 → 구획 과목 이름 → 타임 글자 */
   bandTime?: Partial<Record<Grade, Partial<Record<Sem, BandTimeMap>>>>;
 }
 
 export type BandTimeMap = Record<number, Record<string, string>>;
+/** sem 0 = 학기 구분 없음(두 학기 모두, 편성표 학점이 있는 학기만) */
+export type WholeGrade = { sem: Sem | 0; subject: string };
+
+/**
+ * 타임 배정에서 '배정 대상'을 끈 과목 중 택 묶음에 그 과목 하나뿐인 것 = 학년 전원이 듣는 선택과목(예: 2학년 일본어).
+ * 이동수업이 아니라 반마다 수업이므로 타임별 시간표에 없음. 묶음에 다른 과목이 있는데 끈 것은 개설 안 한 과목으로 보고 넣지 않음.
+ */
+export function wholeGradeElectives(s: TimeAllocGradeState | undefined): WholeGrade[] {
+  const subs = s?.roster?.subjects ?? [];
+  return subs
+    .filter((x, i) => s!.selected?.[i] === false && subs.filter((y) => y.group === x.group).length === 1)
+    .map((x) => ({ sem: (x.semester === "1학기" ? 1 : x.semester === "2학기" ? 2 : 0) as Sem | 0, subject: x.name.trim() }));
+}
 
 /**
  * 타임 배정 탭이 학생 배정에 쓴 "반 → 구획 타임"을 같은 함수(computeFixedBands)·같은 입력으로 다시 계산합니다.
@@ -119,7 +135,20 @@ export function buildUnits(src: UnitSources): Unit[] {
 
       for (const c of common.filter((c) => !usedCommon.has(c.name)))
         for (let k = 1; k <= n; k++)
-          push({ grade, sem, kind: "구획", subject: c.name, target: `${grade}-${k}`, cls: k, hours: c.credits, band: bandOf(k, c.name), note: "편성표에 없는 구획 과목 — 확인 필요" });
+          push({ grade, sem, kind: "구획", subject: c.name, target: `${grade}-${k}`, cls: k, hours: c.credits, band: bandOf(k, c.name), note: "편성표 지정 과목에 이 이름이 없음 — 교과(군) 확인 필요" });
+
+      // 학년 전원이 듣는 선택과목(타임 배정에서 뺀 단독 과목) → 반마다 수업
+      for (const w of src.wholeGrade?.[grade] ?? []) {
+        if (w.sem && w.sem !== sem) continue;
+        if (units.some((u) => u.grade === grade && u.sem === sem && norm(u.subject) === norm(w.subject))) continue;
+        const row = src.selectedHours?.[grade]?.find((x) => norm(x.subject) === norm(w.subject));
+        const fromPlan = row ? (sem === 1 ? row.sem1 : row.sem2) : 0;
+        if (!fromPlan && !w.sem) continue; // 학기 구분 없는 과목은 편성표 학점이 있는 학기에만
+        const h = fromPlan || (st?.common?.hours ?? 3);
+        const note = fromPlan ? undefined : `편성표 선택과목에서 이 학기 학점을 못 찾아 ${h}시간으로 셈 — 확인 필요`;
+        for (let k = 1; k <= n; k++)
+          push({ grade, sem, kind: "전원선택", subject: w.subject, category: row?.detailedCategory, target: `${grade}-${k}`, cls: k, hours: h, note });
+      }
 
       const tt = src.timetables.find((t) => t.grade === grade && t.sem === sem);
       if (!tt) continue;
@@ -137,14 +166,15 @@ export function buildUnits(src: UnitSources): Unit[] {
     }
   }
 
-  const taken = new Set(units.map((u) => `${u.grade}|${norm(u.subject)}`));
+  // 같은 학년·학기에 같은 이름이 있으면 그 학기만 넣지 않음(교사 배정 키 학년|학기|과목|반이 겹침). 다른 학기는 넣음(예: 3학년 2학기 구획 진로 + 1학기 직접 추가 진로)
+  const taken = new Set(units.map((u) => `${u.grade}|${u.sem}|${norm(u.subject)}`));
   for (const x of src.extra ?? []) {
     const name = x.subject.trim();
-    if (!name || name === GONGGANG || taken.has(`${x.grade}|${norm(name)}`)) continue;
+    if (!name || name === GONGGANG) continue;
     const n = src.classes[x.grade];
     const cls = x.classes.length ? x.classes.filter((k) => k >= 1 && k <= n) : Array.from({ length: n }, (_, i) => i + 1);
     for (const sem of [1, 2] as Sem[])
-      for (const k of cls) push({ grade: x.grade, sem, kind: "추가", subject: name, category: x.category.trim() || undefined, target: `${x.grade}-${k}`, cls: k, hours: x.hours[sem] ?? 0 });
+      if (!taken.has(`${x.grade}|${sem}|${norm(name)}`)) for (const k of cls) push({ grade: x.grade, sem, kind: "추가", subject: name, category: x.category.trim() || undefined, target: `${x.grade}-${k}`, cls: k, hours: x.hours[sem] ?? 0 });
   }
   return units;
 }
@@ -186,6 +216,21 @@ export interface TeacherLoad {
   hours: Record<Sem, number>;
   grades: Grade[];
   categories: string[];
+}
+
+/**
+ * ③ 교사 배정 목록·엑셀 양식 순서: 학년 → 학기 → 교과(군) → 과목 → 대상.
+ * 교과(군)·과목은 목록에 처음 나온 순서(= 편성표 순서, 편성표 지정 과목이 먼저 만들어지므로).
+ * 교과(군)이 빈 수업(모름)과 공강은 뒤로. 대상은 숫자 크기대로(1-2 < 1-10, A·3-2 < A·3-10).
+ */
+export function sortForAssign(units: Unit[]): Unit[] {
+  const catRank = new Map<string, number>(), subRank = new Map<string, number>();
+  for (const u of units) {
+    if (u.category && !catRank.has(u.category)) catRank.set(u.category, catRank.size);
+    if (!subRank.has(u.subject)) subRank.set(u.subject, subRank.size);
+  }
+  const cat = (u: Unit) => (u.kind === "공강" ? 1e6 + 1 : u.category ? catRank.get(u.category)! : 1e6);
+  return [...units].sort((a, b) => a.grade - b.grade || a.sem - b.sem || cat(a) - cat(b) || subRank.get(a.subject)! - subRank.get(b.subject)! || a.target.localeCompare(b.target, "ko", { numeric: true }));
 }
 
 export function teacherLoads(units: Unit[], assign: Record<string, string>): TeacherLoad[] {

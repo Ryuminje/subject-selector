@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
 import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type ExtraSubject, type FixedSpec, type Grade, type Sem, type Unit, type WeeklyFrame } from "../types";
-import { crossGroups, crossKey, defaultFirstHalf, subjectKey } from "../lib/units";
+import { crossGroups, crossKey, defaultFirstHalf, sortForAssign, subjectKey } from "../lib/units";
 import { exportTemplate, importWorkbook } from "../lib/excel";
 
 const card = "bg-white/90 border border-stone-200 rounded-2xl shadow-sm p-5";
@@ -348,10 +348,14 @@ export function UnitsStep({ api }: { api: WeeklyApi }) {
   const groups = grade ? crossGroups(des) : [];
   const toggleFixedOk = (subj: string) => update((s) => ({ ...s, fixedSubjects: s.fixedSubjects.includes(subj) ? s.fixedSubjects.filter((x) => x !== subj) : [...s.fixedSubjects, subj] }));
   // 구획 과목: 반마다 들어가는 타임 요약(예: "1~4반 E, 5~8반 F" 대신 "E 4반·F 4반")
+  // 구획 과목이 반마다 어느 타임에 들어가는지 + 같은 구획으로 묶인 과목(예: "E타임: 3-1·3-2 / F타임: 3-3·3-4 · 같은 구획: 진로 1시간")
   const bandSummary = (u: Unit) => {
-    const by = new Map<string, number>();
-    for (const x of shown) if (x.subject === u.subject && x.sem === u.sem && x.grade === u.grade && x.band) by.set(x.band, (by.get(x.band) ?? 0) + 1);
-    return [...by].sort().map(([t, n]) => `${t} ${n}반`).join("·");
+    const same = shown.filter((x) => x.grade === u.grade && x.sem === u.sem && x.band);
+    const by = new Map<string, string[]>();
+    for (const x of same) if (x.subject === u.subject) by.set(x.band!, [...(by.get(x.band!) ?? []), x.target]);
+    const where = [...by].sort().map(([t, cs]) => `${t}타임: ${cs.join("·")}`).join(" / ");
+    const mates = [...new Map(same.filter((x) => x.cls === u.cls && x.band === u.band && x.subject !== u.subject).map((x) => [x.subject, x.hours])).entries()];
+    return where + (mates.length ? ` · 같은 구획: ${mates.map(([s, h]) => `${s} ${h}시간`).join(", ")}` : "");
   };
   const toggleExclude = (k: string) => update((s) => ({ ...s, excluded: s.excluded.includes(k) ? s.excluded.filter((x) => x !== k) : [...s.excluded, k] }));
   const removeExtra = (g: Grade, subj: string) => update((s) => ({ ...s, extraSubjects: s.extraSubjects.filter((x) => !(x.grade === g && x.subject.trim() === subj)) }));
@@ -391,7 +395,7 @@ export function UnitsStep({ api }: { api: WeeklyApi }) {
                       <input type="checkbox" title="고정 칸에 들어가도 되는 과목" checked={state.fixedSubjects.includes(u.subject)} onChange={() => toggleFixedOk(u.subject)} />
                     )}
                   </td>
-                  <td className="px-3 py-1.5 text-amber-700 text-xs">{u.band ? `${u.band}타임 안(${bandSummary(u)}) ` : ""}{u.note}</td>
+                  <td className="px-3 py-1.5 text-amber-700 text-xs">{u.band ? `${bandSummary(u)} ` : ""}{u.note && <span className="block">{u.note}</span>}</td>
                   <td className="px-3 py-1.5 text-right">
                     {u.kind === "추가" ? (
                       <button className="text-xs text-stone-500 hover:text-rose-700" onClick={() => removeExtra(u.grade, u.subject)} title="직접 추가한 수업을 목록에서 지움(두 학기 모두)">지우기</button>
@@ -464,10 +468,11 @@ function ExtraSubjectsCard({ api, grade: g0, onRemove }: { api: WeeklyApi; grade
   const [cls, setCls] = useState<number[]>([]);
   const n = classes[g];
   const nm = name.trim();
+  // 같은 학년의 다른 직접 추가 과목, 또는 시수를 넣은 학기에 같은 이름 수업이 있으면 안 됨(다른 학기에만 있으면 됨)
   const clash = (grade: Grade, subj: string) =>
-    units.some((u) => u.grade === grade && u.kind !== "추가" && u.subject.replace(/\s/g, "") === subj.replace(/\s/g, "")) ||
+    units.some((u) => u.grade === grade && u.kind !== "추가" && (u.sem === 1 ? h1 : h2) > 0 && u.subject.replace(/\s/g, "") === subj.replace(/\s/g, "")) ||
     state.extraSubjects.some((x) => x.grade === grade && x.subject.trim().replace(/\s/g, "") === subj.replace(/\s/g, ""));
-  const err = !nm ? "" : nm === "공강" ? "‘공강’은 ① 고정 칸 내용에서 정합니다." : clash(g, nm) ? `${g}학년에 이미 있는 과목입니다.` : !(h1 > 0 || h2 > 0) ? "두 학기 시수가 모두 0입니다." : "";
+  const err = !nm ? "" : nm === "공강" ? "‘공강’은 ① 고정 칸 내용에서 정합니다." : clash(g, nm) ? `${g}학년 시수를 넣은 학기에 이미 있는 과목입니다.` : !(h1 > 0 || h2 > 0) ? "두 학기 시수가 모두 0입니다." : "";
   const add = () => {
     if (!nm || err) return;
     const x: ExtraSubject = { id: `${Date.now()}`, grade: g, subject: nm, category: cat.trim(), hours: { 1: Math.max(0, h1), 2: Math.max(0, h2) }, classes: [...cls].sort((a, b) => a - b) };
@@ -513,8 +518,9 @@ function ExtraSubjectsCard({ api, grade: g0, onRemove }: { api: WeeklyApi; grade
           </thead>
           <tbody>
             {list.map((x) => {
-              const inList = units.some((u) => u.kind === "추가" && u.grade === x.grade && u.subject === x.subject.trim());
-              const dropped = !inList && [1, 2].some((s) => state.excluded.includes(subjectKey(x.grade, s as Sem, x.subject.trim())));
+              // 시수를 넣었는데 목록에 안 들어간 학기: 빼기로 뺐거나, 그 학기에 같은 이름 수업(편성표·구획 등)이 이미 있음
+              const missing = ([1, 2] as Sem[]).filter((s) => x.hours[s] > 0 && !units.some((u) => u.kind === "추가" && u.grade === x.grade && u.sem === s && u.subject === x.subject.trim()));
+              const note = missing.map((s) => `${s}학기: ${state.excluded.includes(subjectKey(x.grade, s, x.subject.trim())) ? "빼기로 뺀 상태" : "같은 이름 수업이 이미 있어 빠짐 — 확인 필요"}`).join(" · ");
               return (
                 <tr key={x.id} className="border-b border-stone-100">
                   <td className="px-3 py-1">{x.grade}</td>
@@ -524,7 +530,7 @@ function ExtraSubjectsCard({ api, grade: g0, onRemove }: { api: WeeklyApi; grade
                     <td key={sem} className="px-3 py-1"><input type="number" min={0} max={10} className={numBox} value={x.hours[sem] ?? 0} onChange={(e) => setHours(x.id, sem, Number(e.target.value))} /></td>
                   ))}
                   <td className="px-3 py-1 text-stone-600">{x.classes.length ? x.classes.map((c) => `${x.grade}-${c}`).join(", ") : `전체 ${classes[x.grade]}반`}</td>
-                  <td className="px-3 py-1 text-xs text-amber-700">{inList ? "" : dropped ? "빼기로 뺀 상태" : "편성표 과목과 이름이 같아 빠짐 — 확인 필요"}</td>
+                  <td className="px-3 py-1 text-xs text-amber-700">{note}</td>
                   <td className="px-3 py-1 text-right"><button className="text-xs text-stone-500 hover:text-rose-700" onClick={() => onRemove(x.grade, x.subject.trim())}>지우기</button></td>
                 </tr>
               );
@@ -546,7 +552,8 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
   const [msg, setMsg] = useState<{ ok: string; errs: string[] } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const shown = units.filter(
+  const ordered = useMemo(() => sortForAssign(units), [units]);
+  const shown = ordered.filter(
     (u) => (!grade || u.grade === grade) && (!sem || u.sem === sem) && (!q || u.subject.includes(q) || (state.assign[u.key] ?? "").includes(q)) && (!onlyEmpty || !state.assign[u.key]?.trim()),
   );
   const setMany = (pairs: [string, string][]) => update((s) => {
@@ -625,7 +632,7 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
                 <React.Fragment key={u.key}>
                   {head && (
                     <tr className="bg-amber-50/60">
-                      <td colSpan={6} className="px-3 py-1 text-xs text-amber-800 font-semibold">{u.grade}학년 {u.sem}학기 · {u.subject}</td>
+                      <td colSpan={6} className="px-3 py-1 text-xs text-amber-800 font-semibold">{[`${u.grade}학년 ${u.sem}학기`, u.kind === "공강" ? "" : u.category || "교과 모름", u.subject].filter(Boolean).join(" · ")}</td>
                       <td className="px-3 py-1">
                         <input
                           list="weekly-teachers" placeholder="이 과목 전체에 같은 교사"

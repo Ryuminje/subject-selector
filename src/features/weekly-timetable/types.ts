@@ -3,7 +3,7 @@
 
 export type Grade = 1 | 2 | 3;
 export type Sem = 1 | 2;
-export type UnitKind = "지정" | "교차이수" | "구획" | "선택" | "공강" | "추가";
+export type UnitKind = "지정" | "교차이수" | "구획" | "선택" | "공강" | "추가" | "전원선택";
 /** 공강 수업의 과목 이름(고정 칸을 공강으로 정하면 반마다 생기는 수업) */
 export const GONGGANG = "공강";
 

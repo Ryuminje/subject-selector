@@ -12,7 +12,7 @@ import { autoClassCounts } from "../../year-data/lib/classCount";
 import { changeStoreName } from "../../change-survey/lib/semester";
 import type { ChangeGradeKey, TimetableGradeData } from "../../change-survey/types";
 import { emptyGradeState, type SemesterSettings, type TimeAllocGradeState } from "../../time-allocation/types";
-import { applyFixed, bandTimeMap, buildUnits, norm, precheck, teacherLoads, type UnitSources, type TimetableSource } from "../lib/units";
+import { applyFixed, bandTimeMap, buildUnits, norm, precheck, teacherLoads, wholeGradeElectives, type UnitSources, type TimetableSource } from "../lib/units";
 import { defaultYearState, type Grade, type Sem, type WeeklyYearState } from "../types";
 
 // 학년 자리 하나("y")에 offset 0 → 작업 학년도마다 값 하나
@@ -76,7 +76,9 @@ export function useWeeklyTimetable() {
         bandWrong.push(...[...new Set(r.wrongGrade)].map((k) => `${GRADE_OF[g]}학년 ${sem}학기 반 키 ${k}`));
       }
     }
-    return { units: buildUnits({ designated, categoryOf, classes, timetables, settings, cross: state.cross, excluded: state.excluded, extra: state.extraSubjects, bandTime }), bandWrong };
+    const wholeGrade = { 1: wholeGradeElectives(alloc.pre1), 2: wholeGradeElectives(alloc.grade1), 3: wholeGradeElectives(alloc.grade2) };
+    const selectedHours = { 1: selectedSubjectHours.pre1, 2: selectedSubjectHours.grade1, 3: selectedSubjectHours.grade2 };
+    return { units: buildUnits({ designated, categoryOf, classes, timetables, settings, cross: state.cross, excluded: state.excluded, extra: state.extraSubjects, bandTime, wholeGrade, selectedHours }), bandWrong };
   }, [designatedSubjects, selectedSubjectHours, tt1, tt2, sl1, sl2, alloc, classes, state.cross, state.excluded, state.extraSubjects]);
 
   // 고정 칸 내용(공강·과목 지정)을 반영한 수업 목록

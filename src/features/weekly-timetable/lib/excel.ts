@@ -3,7 +3,7 @@
 
 import * as XLSX from "xlsx-js-style";
 import { parseSlots, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
-import { unitKey } from "./units";
+import { sortForAssign, unitKey } from "./units";
 
 const thin = { style: "thin", color: { rgb: "A8A29E" } };
 const border = { top: thin, bottom: thin, left: thin, right: thin };
@@ -25,7 +25,7 @@ export const LIMIT_HEADER = ["교사", "불가시간", "하루최대"];
 
 export function exportTemplate(units: Unit[], st: WeeklyYearState, teachers: string[], fileName: string) {
   const wb = XLSX.utils.book_new();
-  const assign = units.map((u) => [st.assign[u.key] ?? "", u.category, u.grade, u.sem, u.kind, u.subject, u.target, u.hours]);
+  const assign = sortForAssign(units).map((u) => [st.assign[u.key] ?? "", u.category, u.grade, u.sem, u.kind, u.subject, u.target, u.hours]);
   XLSX.utils.book_append_sheet(wb, styledSheet([ASSIGN_HEADER, ...assign], [12, 10, 6, 6, 8, 22, 10, 6]), "담당");
   const limits = teachers.map((t) => [t, (st.limits[t]?.blocked ?? []).join(" "), st.limits[t]?.maxPerDay ?? ""]);
   XLSX.utils.book_append_sheet(wb, styledSheet([LIMIT_HEADER, ...limits], [12, 40, 10]), "교사제한");

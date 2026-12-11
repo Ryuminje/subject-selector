@@ -295,7 +295,7 @@
 
 ---
 
-## 🗓️ 요일·교시 배치 탭(weekly-timetable) 참고 메모 — 2026-12-10 추가
+## 🗓️ 시간표 작성 탭(옛 이름 "요일·교시 배치", weekly-timetable) 참고 메모 — 2026-12-10 추가
 
 수강신청 도우미의 여섯 번째 탭(`src/components/tabs/WeeklyTimetableTab.tsx`, 기능 코드 `src/features/weekly-timetable/`). 타임 배정 결과·선택과목 변경 탭의 타임별 시간표·편성표 지정 과목(1학년 포함)을 **읽기만** 해서 수업 목록을 만들고, 사용자는 주간 틀·교사 배정·교사 제한·원칙만 입력합니다. 단계별 경위는 HISTORY.md 2026-12-10 항목들.
 

@@ -40,7 +40,7 @@ export function WeeklyTimetableTab() {
       timeAlloc: w.getTimeAllocBackup?.() || {},
       base: w.getBaseBackup?.() || {},
     };
-    await saveBackupFile(fullBackup, `${api.workYear}학년도 요일·교시 배치`, compress);
+    await saveBackupFile(fullBackup, `${api.workYear}학년도 시간표 작성`, compress);
   };
 
   const handleLoadBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -76,7 +76,7 @@ export function WeeklyTimetableTab() {
         <div className="flex items-center justify-between gap-3 flex-wrap w-full">
           <h1 className="text-2xl font-extrabold tracking-tight text-stone-900 break-keep flex items-center gap-2">
             <CalendarDays className="w-6 h-6 text-violet-600 shrink-0" />
-            요일·교시 배치
+            시간표 작성
           </h1>
           <div className="flex flex-wrap gap-2 min-w-0 sm:shrink-0">
             <input type="file" accept={BACKUP_ACCEPT} className="hidden" ref={fileInputRef} onChange={handleLoadBackup} />

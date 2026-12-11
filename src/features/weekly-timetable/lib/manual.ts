@@ -12,7 +12,6 @@ export type Picked = { kind: "L" | "B"; key: string; slot: string } | { kind: "T
 export interface Line {
   label: string;
   sub?: string; // 아래 작은 글씨(교사 등)
-  band?: boolean;
   locked?: boolean; // 고정 칸 내용으로 자리가 정해진 시간(공강·과목 지정) — 누를 수 없음
   pick: Picked;
 }
@@ -45,12 +44,14 @@ export function cellsFor(units: Unit[], st: St, res: Res, view: "class" | "teach
   const teacher = (u: Unit) => st.assign[u.key]?.trim() ?? "";
   if (view === "class") {
     const [g, k] = name.split("-").map(Number);
+    const mine = units.filter((u) => u.grade === g && u.cls === k);
+    // 이 반이 구획을 듣는 칸에는 타임 이름 대신 그 시간 구획 과목 하나만(예: 체육/진로 → 그 칸은 체육 또는 진로)
+    const bandAt = new Set(mine.filter((u) => u.band).flatMap((u) => res.slots[u.key] ?? []));
     for (const [key, ss] of Object.entries(res.times)) {
       const [gg, T] = key.split("|");
-      if (Number(gg) === g) for (const s of ss) push(s, { label: `${T}타임`, pick: { kind: "T", grade: g as Grade, time: T, slot: s } });
+      if (Number(gg) === g) for (const s of ss) if (!bandAt.has(s)) push(s, { label: `${T}타임`, pick: { kind: "T", grade: g as Grade, time: T, slot: s } });
     }
-    for (const u of units)
-      if (u.grade === g && u.cls === k) for (const s of res.slots[u.key] ?? []) push(s, { label: u.subject, sub: teacher(u), band: !!u.band, pick: { kind: u.band ? "B" : "L", key: u.key, slot: s }, locked: u.pin?.includes(s) });
+    for (const u of mine) for (const s of res.slots[u.key] ?? []) push(s, { label: u.subject, sub: teacher(u), pick: { kind: u.band ? "B" : "L", key: u.key, slot: s }, locked: u.pin?.includes(s) });
   } else
     for (const u of units)
       if (teacher(u) === name)

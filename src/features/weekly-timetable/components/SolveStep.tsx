@@ -91,7 +91,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     if (warn.length && !window.confirm([...warn, "그래도 내려받을까요?"].join("\n"))) return;
     const names = fileNames(workYear, sem);
     if (kind === "timetable") XLSX.writeFile(timetableWorkbook(exp, state.frame), names.timetable);
-    else XLSX.writeFile(sheet1Workbook(exp, state.frame, `${workYear}학년도 ${sem}학기 시간표 — 요일·교시 배치 탭에서 만듦`), names.sheet1);
+    else XLSX.writeFile(sheet1Workbook(exp, state.frame, `${workYear}학년도 ${sem}학기 시간표 — 시간표 작성 탭에서 만듦`), names.sheet1);
   };
 
   const frame = state.frame;
@@ -250,9 +250,8 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
                       if (p > (frame.periods[d] ?? 0)) return <td key={d} className="bg-stone-100 border border-stone-200" />;
                       const s = `${d}${p}`;
                       const v = lines[s] ?? [];
-                      const main = v.filter((l) => !l.band || view === "teacher");
                       const c = candAt[s];
-                      const bg = c ? CAND_BG[tone(c)] : main.length > 1 ? "bg-rose-100" : curFixed.has(s) ? "bg-stone-50" : "";
+                      const bg = c ? CAND_BG[tone(c)] : v.length > 1 ? "bg-rose-100" : curFixed.has(s) ? "bg-stone-50" : "";
                       return (
                         <td key={d} onClick={() => c && setPreview(c)} className={`border border-stone-200 px-1.5 py-1 align-top h-12 ${bg} ${c ? "cursor-pointer" : ""}`}>
                           {v.map((l, k) => {
@@ -269,10 +268,10 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
                                   setPreview(null);
                                   setPicked(on ? null : l.pick);
                                 }}
-                                className={`block w-full text-left rounded px-1 hover:bg-amber-100 disabled:hover:bg-transparent disabled:cursor-default ${on ? "ring-2 ring-amber-500 bg-amber-50" : ""} ${l.band ? "text-xs text-violet-700 pl-2" : l.pick.kind === "T" && view === "class" ? "font-semibold text-violet-800" : "text-stone-800"}`}
+                                className={`block w-full text-left rounded px-1 hover:bg-amber-100 disabled:hover:bg-transparent disabled:cursor-default ${on ? "ring-2 ring-amber-500 bg-amber-50" : ""} ${l.pick.kind === "T" && view === "class" ? "font-semibold text-violet-800" : "text-stone-800"}`}
                               >
                                 {l.label}
-                                {l.sub && !l.band && <span className="block text-xs text-stone-500">{l.sub}</span>}
+                                {l.sub && <span className="block text-xs text-stone-500">{l.sub}</span>}
                               </button>
                             );
                           })}
@@ -300,7 +299,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
                 <ul className="ml-4 mt-1 max-h-32 overflow-y-auto">{exp.noTeacher.map((t) => <li key={t}>{t}</li>)}</ul>
               </details>
             )}
-            <p className="text-xs text-stone-500 mt-2">보라색 &lsquo;○타임&rsquo; = 선택과목 이동수업(그 아래 작은 글씨는 그 타임 안 구획 과목) · 빨간 칸 = 겹침</p>
+            <p className="text-xs text-stone-500 mt-2">보라색 &lsquo;○타임&rsquo; = 선택과목 이동수업 · 그 타임에 구획(예: 체육/진로)을 듣는 반은 그 시간 과목 하나만 적힘 · 빨간 칸 = 겹침</p>
             {res.edits && res.edits.length > 0 && (
               <details className="text-sm mt-2 text-stone-600">
                 <summary className="cursor-pointer">손으로 바꾼 기록 {res.edits.length}건 (다시 계산하면 사라집니다)</summary>

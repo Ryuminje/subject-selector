@@ -2,9 +2,9 @@
 // 가상의 작은 학교(학년마다 2반) — 실제 학생·교사 정보 없음.
 
 import assert from "node:assert/strict";
-import type { DesignatedSubject } from "../../../types";
+import type { DesignatedSubject, SelectedSubjectHours } from "../../../types";
 import type { SemesterSettings } from "../../time-allocation/types";
-import { applyFixed, buildUnits, precheck, teacherLoads } from "./units";
+import { applyFixed, buildUnits, precheck, sortForAssign, teacherLoads, wholeGradeElectives } from "./units";
 import { solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
@@ -125,8 +125,22 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   // 반별: 3-2반 화1은 구획 체육(그 칸 B타임 대신), 3-1반 화1은 B타임
   assert.equal(data.byGrade[3]["3-2"]["화1"][0].top, "체육");
   assert.equal(data.byGrade[3]["3-1"]["화1"][0].top, "B타임");
+  // ⑦ 화면 반별 표도 같게: 구획 칸은 그 시간 과목 하나만(타임 이름 없이)
+  assert.deepEqual(cellsFor(us, ex, res, "class", "3-2")["화1"].map((l) => `${l.label}/${l.sub}`), ["체육/병"]);
+  assert.deepEqual(cellsFor(us, ex, res, "class", "3-1")["화1"].map((l) => l.label), ["B타임"]);
   assert.equal(data.byRoom["3-9 (정보실)"]["화1"][0].top, "물리학II(B)");
   assert.ok(timetableWorkbook(data, ex.frame).SheetNames.join() === "1학년,3학년,교사별,교실별");
+}
+
+// ③ 교사 배정 순서: 학년 → 학기 → 교과(군)(처음 나온 순) → 과목 → 대상(숫자 크기), 교과 모름·공강은 뒤
+{
+  const u = (grade: Grade, subject: string, category: string, target: string, kind: Unit["kind"] = "지정"): Unit =>
+    ({ key: `${grade}|1|${subject}|${target}`, grade, sem: 1, kind, subject, category, target, hours: 1 });
+  const got = sortForAssign([
+    u(3, "물리학", "과학", "B·3-1", "선택"), u(3, "공강", "", "3-1", "공강"), u(3, "문학", "국어", "3-2"), u(3, "진로", "", "3-1", "구획"),
+    u(3, "화법", "국어", "A·3-10", "선택"), u(3, "화법", "국어", "A·3-2", "선택"), u(3, "문학", "국어", "3-10"), u(1, "국어", "국어", "1-1"),
+  ]).map((x) => `${x.grade} ${x.subject} ${x.target}`);
+  assert.deepEqual(got, ["1 국어 1-1", "3 물리학 B·3-1", "3 문학 3-2", "3 문학 3-10", "3 화법 A·3-2", "3 화법 A·3-10", "3 진로 3-1", "3 공강 3-1"]);
 }
 
 // 손으로 바꾸기: 후보·겹침 판정·타임 옮기기
@@ -220,17 +234,17 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
     ({ id, grade, subject, category, hours: { 1: h1, 2: h2 }, classes });
   const cls = { 1: 2, 2: 2, 3: 0 } as const;
   const us = buildUnits({
-    designated: { 1: [d("국어", "국어", 4, 4)], 2: [], 3: [] },
+    designated: { 1: [d("국어", "국어", 4, 4), d("한문", "한문", 0, 1)], 2: [], 3: [] },
     categoryOf: new Map([["보건", "보건"]]),
     classes: cls,
     timetables: [],
     settings: { 1: {}, 2: {}, 3: {} },
     cross: {},
     excluded: [],
-    extra: [x("a", 1, "보건", 1, 1), x("b", 2, "독서 토론", 0, 2, [2, 9], "국어"), x("c", 1, "국어", 1, 1), x("d", 1, "공강", 1, 1), x("e", 1, "  ", 1, 1)],
+    extra: [x("a", 1, "보건", 1, 1), x("b", 2, "독서 토론", 0, 2, [2, 9], "국어"), x("c", 1, "국어", 1, 1), x("d", 1, "공강", 1, 1), x("e", 1, "  ", 1, 1), x("f", 1, "한문", 1, 1)],
   });
   const ex = us.filter((u) => u.kind === "추가");
-  assert.deepEqual(ex.map((u) => `${u.key}:${u.hours}:${u.category}`), ["1|1|보건|1-1:1:보건", "1|1|보건|1-2:1:보건", "1|2|보건|1-1:1:보건", "1|2|보건|1-2:1:보건", "2|2|독서 토론|2-2:2:국어"]);
+  assert.deepEqual(ex.map((u) => `${u.key}:${u.hours}:${u.category}`), ["1|1|보건|1-1:1:보건", "1|1|보건|1-2:1:보건", "1|2|보건|1-1:1:보건", "1|2|보건|1-2:1:보건", "2|2|독서 토론|2-2:2:국어", "1|1|한문|1-1:1:", "1|1|한문|1-2:1:"]); // 한문은 편성표가 2학기에만 있어 1학기만 들어감
   assert.equal(us.filter((u) => u.subject === "국어").length, 4); // 편성표 국어만(추가 국어는 빠짐)
   // 계산·검사·시트1: 지정 과목과 똑같이 다룸
   const st: WeeklyYearState = { ...defaultYearState(), assign: {}, limits: {} };
@@ -241,6 +255,32 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.equal(verify(sem1, st, cls, out.slots, out.times).hard.length, 0);
   const e = buildExport(sem1, st, out, cls);
   assert.ok(Object.values(e.sheet1["보"]).flat().includes("1학년 보건(1-2)"));
+}
+
+// 학년 전원이 듣는 선택과목: 타임 배정에서 뺀 단독 과목만 → 반마다 수업(편성표 선택과목 학점)
+{
+  const sub = (idx: number, name: string, group: number, semester?: string) => ({ idx, name, group, count: 0, col: idx, semester });
+  const ta = {
+    roster: {
+      subjects: [sub(0, "일본어", 0, "1학기"), sub(1, "물리학", 1, "1학기"), sub(2, "화학", 1, "1학기"), sub(3, "일본어 회화", 2, "2학기"), sub(4, "경제수학", 3, "2학기"), sub(5, "기하", 3, "2학기"), sub(6, "한문", 4)],
+      groups: [], students: [],
+    },
+    selected: [false, true, false, true, false, true, false],
+  } as unknown as Parameters<typeof wholeGradeElectives>[0];
+  const wg = wholeGradeElectives(ta);
+  assert.deepEqual(wg, [{ sem: 1, subject: "일본어" }, { sem: 0, subject: "한문" }]); // 화학·경제수학은 묶음에 다른 과목이 있어 제외, 일본어 회화는 배정 대상
+  assert.deepEqual(wholeGradeElectives({ ...ta!, selected: [] }), []); // 선택 표시가 없는 옛 자료는 아무것도 안 넣음
+  const sh = (subject: string, cat: string, sem1: number, sem2: number) => ({ subject, category: "기초", detailedCategory: cat, sem1, sem2 }) as SelectedSubjectHours;
+  const us = buildUnits({
+    designated: { 1: [], 2: [], 3: [] }, categoryOf: new Map(), classes: { 1: 0, 2: 2, 3: 0 }, timetables: [], settings: { 1: {}, 2: {}, 3: {} }, cross: {}, excluded: [],
+    wholeGrade: { 2: [...wg, { sem: 2, subject: "없는과목" }] },
+    selectedHours: { 2: [sh("일본어", "일본어", 3, 0), sh("한문", "한문", 0, 2)] },
+  });
+  assert.deepEqual(us.map((u) => `${u.key}:${u.kind}:${u.hours}:${u.category}${u.note ? ":확인" : ""}`), [
+    "2|1|일본어|2-1:전원선택:3:일본어", "2|1|일본어|2-2:전원선택:3:일본어",
+    "2|2|한문|2-1:전원선택:2:한문", "2|2|한문|2-2:전원선택:2:한문",
+    "2|2|없는과목|2-1:전원선택:3::확인", "2|2|없는과목|2-2:전원선택:3::확인",
+  ]);
 }
 
 console.log("selfcheck ok —", units.length, "units");

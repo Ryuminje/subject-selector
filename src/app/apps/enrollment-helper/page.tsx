@@ -132,7 +132,7 @@ export default function EnrollmentHelperPage() {
               <CalendarDays className="w-5 h-5" />
             </div>
             <span className={`ml-4 font-medium whitespace-nowrap transition-all duration-300 ${activeSidebarTab === "weekly" ? 'text-violet-700 opacity-100' : 'text-stone-500 opacity-0 group-hover:opacity-100'}`}>
-              요일·교시 배치 탭
+              시간표 작성 탭
             </span>
             {activeSidebarTab === "weekly" && (
               <div className="absolute left-0 w-1 h-8 bg-violet-500 rounded-r-full shadow-[0_0_10px_rgba(139,92,246,0.4)]" />
