@@ -12,8 +12,8 @@ import { autoClassCounts } from "../../year-data/lib/classCount";
 import { changeStoreName } from "../../change-survey/lib/semester";
 import type { ChangeGradeKey, TimetableGradeData } from "../../change-survey/types";
 import { emptyGradeState, type SemesterSettings, type TimeAllocGradeState } from "../../time-allocation/types";
-import { applyFixed, bandTimeMap, buildUnits, norm, precheck, teacherLoads, wholeGradeElectives, type UnitSources, type TimetableSource } from "../lib/units";
-import { defaultYearState, type Grade, type Sem, type WeeklyYearState } from "../types";
+import { applyFixed, bandTimeMap, buildUnits, norm, parseCustomTime, precheck, splitUnits, teacherLoads, wholeGradeElectives, type Issue, type UnitSources, type TimetableSource } from "../lib/units";
+import { defaultYearState, withDefaults, type Grade, type Sem, type WeeklyYearState } from "../types";
 
 // 학년 자리 하나("y")에 offset 0 → 작업 학년도마다 값 하나
 const YEAR_OFFSETS = { y: 0 } as const;
@@ -25,9 +25,9 @@ export function useWeeklyTimetable() {
   const { designatedSubjects, selectedSubjectHours, roster, workYear } = useYearData();
   const [view, setView] = useCohortState<"y", WeeklyYearState>("weekly.year", YEAR_OFFSETS, () => defaultYearState());
   // 옛 저장값에 새 항목이 없을 수 있어 기본값 위에 덮는다
-  const state = useMemo<WeeklyYearState>(() => ({ ...defaultYearState(), ...view.y }), [view.y]);
+  const state = useMemo<WeeklyYearState>(() => withDefaults(view.y), [view.y]);
   const update = useCallback(
-    (fn: (s: WeeklyYearState) => WeeklyYearState) => setView((v) => ({ y: fn({ ...defaultYearState(), ...v.y }) })),
+    (fn: (s: WeeklyYearState) => WeeklyYearState) => setView((v) => ({ y: fn(withDefaults(v.y)) })),
     [setView],
   );
 
@@ -46,7 +46,7 @@ export function useWeeklyTimetable() {
     [state.classes, autoClasses],
   );
 
-  const { units: baseUnits, bandWrong } = useMemo(() => {
+  const { units: baseUnits, bandWrong, customIssues } = useMemo(() => {
     const designated = { 1: designatedSubjects.pre1, 2: designatedSubjects.grade1, 3: designatedSubjects.grade2 };
     const categoryOf = new Map<string, string>();
     for (const g of Object.keys(GRADE_OF) as GradeKey[])
@@ -78,21 +78,39 @@ export function useWeeklyTimetable() {
     }
     const wholeGrade = { 1: wholeGradeElectives(alloc.pre1), 2: wholeGradeElectives(alloc.grade1), 3: wholeGradeElectives(alloc.grade2) };
     const selectedHours = { 1: selectedSubjectHours.pre1, 2: selectedSubjectHours.grade1, 3: selectedSubjectHours.grade2 };
-    return { units: buildUnits({ designated, categoryOf, classes, timetables, settings, cross: state.cross, excluded: state.excluded, extra: state.extraSubjects, bandTime, wholeGrade, selectedHours }), bandWrong };
-  }, [designatedSubjects, selectedSubjectHours, tt1, tt2, sl1, sl2, alloc, classes, state.cross, state.excluded, state.extraSubjects]);
+    // 직접 만든 타임: 글을 못 읽은 줄, 선택과목 변경 탭의 같은 이름 타임을 대신하는 것
+    const customIssues: Issue[] = [];
+    for (const ct of state.customTimes) {
+      customIssues.push(...parseCustomTime(ct).errors.map((text) => ({ level: "불가" as const, text })));
+      if (timetables.some((t) => t.grade === ct.grade && t.sem === ct.sem && t.slots.includes(ct.time.trim())))
+        customIssues.push({ level: "정보", text: `${ct.grade}학년 ${ct.sem}학기 ${ct.time}타임: 선택과목 변경 탭의 같은 이름 타임 대신 ② 직접 만든 타임을 씀` });
+    }
+    const units = buildUnits({ designated, categoryOf, classes, timetables, settings, cross: state.cross, excluded: state.excluded, extra: state.extraSubjects, customTimes: state.customTimes, bandTime, wholeGrade, selectedHours });
+    return { units, bandWrong, customIssues };
+  }, [designatedSubjects, selectedSubjectHours, tt1, tt2, sl1, sl2, alloc, classes, state.cross, state.excluded, state.extraSubjects, state.customTimes]);
 
   // 고정 칸 내용(공강·과목 지정)을 반영한 수업 목록
   const { frame, classFixed, fixedSpec, classFixedSpec, fixedSubjects } = state;
   const units = useMemo(() => applyFixed(baseUnits, { frame, classFixed, fixedSpec, classFixedSpec, fixedSubjects }, classes), [baseUnits, frame, classFixed, fixedSpec, classFixedSpec, fixedSubjects, classes]);
 
+  // 분담 수업("김교사 2, 이교사 1")을 교사마다 나눈 목록 — 점검·계산·검사·내보내기는 이것을 씀(③ 화면만 나누기 전 units)
+  const plan = useMemo(() => {
+    const r = splitUnits(units, state.assign);
+    return { units: r.units, st: { ...state, assign: r.assign }, issues: r.issues };
+  }, [units, state]);
+
   const issues = useMemo(
-    () => [...precheck(units, state, classes), ...bandWrong.map((t) => ({ level: "경고" as const, text: `구획 타임 계산: 학년이 다른 ${t} — 타임 배정 탭 명단의 학번이 어느 해 것인지 확인 필요` }))],
-    [units, state, classes, bandWrong],
+    () => {
+      const all = [...customIssues, ...plan.issues, ...precheck(plan.units, plan.st, classes), ...bandWrong.map((t) => ({ level: "경고" as const, text: `구획 타임 계산: 학년이 다른 ${t} — 타임 배정 탭 명단의 학번이 어느 해 것인지 확인 필요` }))];
+      const order = { 불가: 0, 원칙: 1, 경고: 2, 정보: 3 };
+      return all.sort((a, b) => order[a.level] - order[b.level]);
+    },
+    [plan, classes, bandWrong, customIssues],
   );
-  const loads = useMemo(() => teacherLoads(units, state.assign), [units, state.assign]);
+  const loads = useMemo(() => teacherLoads(plan.units, plan.st.assign), [plan]);
   const teachers = useMemo(() => [...new Set([...loads.map((l) => l.teacher), ...Object.keys(state.limits)])].sort((a, b) => a.localeCompare(b, "ko")), [loads, state.limits]);
 
-  return { state, update, units, issues, loads, teachers, classes, autoClasses, designatedSubjects, workYear };
+  return { state, update, units, plan, issues, loads, teachers, classes, autoClasses, designatedSubjects, workYear };
 }
 
 export type WeeklyApi = ReturnType<typeof useWeeklyTimetable>;

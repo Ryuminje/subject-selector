@@ -10,7 +10,8 @@ import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
 import { PRINCIPLES, fixedOf, specLabel, specOf, type Grade, type Placement, type Sem } from "../types";
 import { inputSig, solve, type SolveInput, type SolveOutput, type SolveProgress } from "../lib/solver";
 import { verify } from "../lib/verify";
-import { buildExport, fileNames, sheet1Workbook, timetableWorkbook } from "../lib/export";
+import { buildExport, fileNames, sheet1Workbook, timetableWorkbook, twoRowWorkbook } from "../lib/export";
+import { schoolName } from "@/config/hub";
 import { candidates, cellsFor, pickLabel, samePick, type Candidate, type Picked } from "../lib/manual";
 
 const card = "bg-white/90 border border-stone-200 rounded-2xl shadow-sm p-5";
@@ -29,7 +30,9 @@ const EFFORT = [
 ];
 
 export function SolveStep({ api }: { api: WeeklyApi }) {
-  const { state, update, units, classes, workYear } = api;
+  // 분담 수업을 교사마다 나눈 목록·교사 배정으로 계산·검사(저장은 update로 원래 상태에)
+  const { update, classes, workYear } = api;
+  const { units, st: state } = api.plan;
   const [sem, setSem] = useState<Sem>(1);
   const [effort, setEffort] = useState(1_000_000);
   const [prog, setProg] = useState<SolveProgress | null>(null);
@@ -81,18 +84,26 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
   };
 
   const exp = useMemo(() => (res ? buildExport(semUnits, state, res, classes) : null), [res, semUnits, state, classes]);
-  const download = (kind: "timetable" | "sheet1") => {
+  const download = (kind: "timetable" | "sheet1" | "twoRow") => {
     if (!exp || !checked || !res) return;
     const warn = [
       checked.hard.length ? `반드시 지킬 것 위반이 ${checked.hard.length}건 남아 있습니다.` : "",
       res.sig !== sig ? "결과를 계산한 뒤 입력이 바뀌었습니다." : "",
-      kind === "sheet1" && exp.noTeacher.length ? `교사가 비어 있는 수업 ${exp.noTeacher.length}개는 시트1에서 빠집니다.` : "",
+      kind !== "timetable" && exp.noTeacher.length ? `교사가 비어 있는 수업 ${exp.noTeacher.length}개는 이 파일에서 빠집니다.` : "",
     ].filter(Boolean);
     if (warn.length && !window.confirm([...warn, "그래도 내려받을까요?"].join("\n"))) return;
     const names = fileNames(workYear, sem);
     if (kind === "timetable") XLSX.writeFile(timetableWorkbook(exp, state.frame), names.timetable);
+    else if (kind === "twoRow") XLSX.writeFile(twoRowWorkbook(exp, state.frame, `${workYear}학년도 ${sem}학기 전체 교사 시간표`, `${workYear} 학년도 ${sem}학기`, schoolName), names.twoRow);
     else XLSX.writeFile(sheet1Workbook(exp, state.frame, `${workYear}학년도 ${sem}학기 시간표 — 시간표 작성 탭에서 만듦`), names.sheet1);
   };
+  const setAbbr = (name: string, v: string) =>
+    update((s) => {
+      const abbr = { ...s.abbr };
+      if (v) abbr[name] = v; // 친 그대로 저장(앞뒤 공백은 쓸 때 뺌) — 입력 중 띄어쓰기가 사라지지 않게
+      else delete abbr[name];
+      return { ...s, abbr };
+    });
 
   const frame = state.frame;
   const maxP = Math.max(...frame.days.map((d) => frame.periods[d] ?? 0));
@@ -180,7 +191,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
             )}
             {checked.hard.length > 0 && <p className="text-xs text-stone-500 mb-3">⑤ 시수·점검에 &lsquo;불가&rsquo;가 남아 있으면 계산으로는 0이 될 수 없습니다. 그것부터 고친 뒤 다시 계산하세요.</p>}
             <div className="space-y-1">
-              {PRINCIPLES.filter((p) => state.principles[p.key]?.on).map((p) => (
+              {PRINCIPLES.filter((p) => state.principles[p.key]?.on && !state.principles[p.key].must).map((p) => (
                 <details key={p.key} className="text-sm">
                   <summary className="cursor-pointer text-stone-700">{p.label} <b className={checked.soft[p.key].length ? "text-amber-700" : "text-emerald-700"}>{checked.soft[p.key].length}</b></summary>
                   <ul className="ml-4 mt-1 text-stone-600 max-h-40 overflow-y-auto">{checked.soft[p.key].map((t, k) => <li key={k}>{t}</li>)}</ul>
@@ -291,11 +302,34 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
               <button onClick={() => download("sheet1")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
                 <Download className="w-4 h-4" />교체 도우미용 시트1
               </button>
+              <button onClick={() => download("twoRow")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
+                <Download className="w-4 h-4" />전체 교사 시간표(두 줄)
+              </button>
               <span className="text-xs text-stone-500">시트1은 내려받기만 합니다. 교체 도우미 관리자 화면의 &lsquo;시간표 업로드&rsquo;로 직접 올리세요.</span>
             </div>
+            {exp && (
+              <details className="text-sm mt-2 text-stone-700">
+                <summary className="cursor-pointer">
+                  두 줄 시간표 줄임말 — {exp.names.length}개 중 {exp.names.filter((x) => state.abbr[x.name]?.trim()).length}개 적음
+                </summary>
+                <p className="text-xs text-stone-500 mt-1">
+                  비워 두면 회색 글자대로 씁니다(선택과목은 띄어쓰기를 뺀 앞 3글자, 나머지는 이름 그대로). <span className="text-violet-700">타임+</span> 표시 과목은 적은 줄임말 앞에도 타임 글자가 붙습니다(A매체의). 모든 반이 같은 창체인 칸(예: 목5 창체)은 모든 교사 줄에 적힙니다.
+                </p>
+                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-6 gap-y-1 mt-2">
+                  {exp.names.map((x) => (
+                    <label key={x.name} className="flex items-center gap-2">
+                      <span className="flex-1 truncate" title={x.name}>{x.name}</span>
+                      {x.sel && <span className="text-xs text-violet-700">타임+</span>}
+                      <input value={state.abbr[x.name] ?? ""} placeholder={x.def} onChange={(e) => setAbbr(x.name, e.target.value)}
+                        className="w-24 px-2 py-0.5 border border-stone-300 rounded-md text-sm placeholder:text-stone-400" />
+                    </label>
+                  ))}
+                </div>
+              </details>
+            )}
             {exp && exp.noTeacher.length > 0 && (
               <details className="text-sm mt-2 text-amber-800">
-                <summary className="cursor-pointer">교사가 비어 있는 수업 {exp.noTeacher.length}개 — 교사별 표와 시트1에서 빠집니다</summary>
+                <summary className="cursor-pointer">교사가 비어 있는 수업 {exp.noTeacher.length}개 — 교사별 표·시트1·두 줄 시간표에서 빠집니다</summary>
                 <ul className="ml-4 mt-1 max-h-32 overflow-y-auto">{exp.noTeacher.map((t) => <li key={t}>{t}</li>)}</ul>
               </details>
             )}

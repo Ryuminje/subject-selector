@@ -1,7 +1,7 @@
 // 배치 결과 검사기 — 계산기(solver.ts)와 따로 만든 코드로, 수업 목록과 결과 칸만 보고 다시 셉니다.
 // 계산기가 "위반 0"이라고 해도 이 검사기가 다르게 세면 계산기 쪽 버그입니다.
 
-import { fixedAllows, fixedOf, frameSlots, PRINCIPLES, specLabel, specOf, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
+import { fixedAllows, fixedOf, frameSlots, notClassVisit, PRINCIPLES, specLabel, specOf, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
 import type { Issue } from "./units";
 
 export interface VerifyResult {
@@ -69,6 +69,21 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
       if (band.length > 1) hard.push({ level: "불가", text: `${c}반 ${s}: 구획 ${band.map((x) => x.slice(1)).join("·")} 겹침` });
     }
 
+  // 선택 타임의 칸(교실): 분담 수업은 타임 안에서, 같은 칸 안에서 겹치지 않게
+  const byCol: Record<string, Record<string, string[]>> = {};
+  for (const u of units.filter((u) => u.time)) {
+    const ts = times[`${u.grade}|${u.time}`] ?? [];
+    // 시간 번호(A1·A2)가 정해진 수업: times 의 순서 = 타임 안 시간 번호
+    const want = u.hourIdx?.map((i) => ts[i]);
+    for (const s of slots[u.key] ?? []) {
+      if (!ts.includes(s)) hard.push({ level: "불가", text: `${u.grade}학년 ${u.subject} ${u.target}이 ${u.time}타임 밖 ${s}에 놓임` });
+      else if (want && !want.includes(s)) hard.push({ level: "불가", text: `${u.grade}학년 ${u.subject} ${u.target}이 ${u.hourIdx!.map((i) => `${u.time}${i + 1}`).join("·")}이 아닌 ${s}에 놓임` });
+      add(byCol, `${u.grade}학년 ${u.time}·${u.col}`, s, u.subject);
+    }
+  }
+  for (const [c, m] of Object.entries(byCol))
+    for (const [s, v] of Object.entries(m)) if (v.length > 1) hard.push({ level: "불가", text: `${c} ${s}: ${v.join("·")} 겹침` });
+
   // 교사
   for (const u of units) {
     const t = st.assign[u.key]?.trim();
@@ -86,13 +101,23 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
     if (lim?.maxPerDay) for (const [d, n] of perDay) if (n > lim.maxPerDay) hard.push({ level: "불가", text: `${t} ${d}요일 ${n}시간 > 하루 최대 ${lim.maxPerDay}` });
   }
 
-  // 원칙(켜진 것만)
+  // 원칙(켜진 것만). '반드시'로 켠 것은 원칙이 아니라 위반으로
   const on = (k: PrincipleKey) => st.principles[k]?.on;
-  const longRuns = (busy: Set<string>, who: string, out: string[]) => {
+  const must = (k: PrincipleKey, out: string[]) => {
+    if (!st.principles[k]?.on || !st.principles[k]?.must) return;
+    const label = PRINCIPLES.find((p) => p.key === k)!.label;
+    hard.push(...out.map((t) => ({ level: "불가" as const, text: `${t} (반드시: ${label})` })));
+    out.length = 0;
+  };
+  const longRuns = (busy: Set<string>, who: string, out: string[], breakLunch = false) => {
     for (const d of days) {
       const ds = all.filter((x) => dayOf(x) === d);
       let run: string[] = [];
       ds.forEach((s, i) => {
+        if (breakLunch && perOf(s) === st.frame.lunchAfter + 1 && run.length) {
+          if (run.length >= 3) out.push(`${who} ${run[0]}~${run.at(-1)} ${run.length}시간 연속`);
+          run = [];
+        }
         if (busy.has(s)) run.push(s);
         if (!busy.has(s) || i === ds.length - 1) {
           if (run.length >= 3) out.push(`${who} ${run[0]}~${run.at(-1)} ${run.length}시간 연속`);
@@ -101,10 +126,20 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
       });
     }
   };
-  if (on("noTriple")) for (const [t, m] of Object.entries(byTeacher)) longRuns(new Set(Object.keys(m)), t, soft.noTriple);
+  if (on("noTriple")) for (const [t, m] of Object.entries(byTeacher)) longRuns(new Set(Object.keys(m)), t, soft.noTriple, !!st.principles.noTriple.breakLunch);
+  if (on("teacherMaxDay")) {
+    const n = st.principles.teacherMaxDay.n ?? 99;
+    for (const [t, m] of Object.entries(byTeacher)) {
+      if (st.limits[t]?.maxPerDay) continue; // 교사마다 정한 최대는 위에서 반드시로 셈
+      const perDay = new Map<string, number>();
+      for (const [s, v] of Object.entries(m)) perDay.set(dayOf(s), (perDay.get(dayOf(s)) ?? 0) + v.length);
+      for (const [d, k] of perDay) if (k > n) soft.teacherMaxDay.push(`${t} ${d}요일 ${k}시간(하루 ${n}시간 넘음)`);
+    }
+    must("teacherMaxDay", soft.teacherMaxDay);
+  }
   if (on("teacherClassOnce")) {
     const seen = new Map<string, number>();
-    for (const u of units.filter((u) => u.cls)) {
+    for (const u of units.filter((u) => u.cls && !notClassVisit(u.subject))) {
       const t = st.assign[u.key]?.trim();
       if (!t) continue;
       for (const s of slots[u.key] ?? []) {
@@ -124,6 +159,7 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
       for (const [s, subs] of Object.entries(m)) for (const sub of subs) seen.set(`${dayOf(s)}|${sub}`, (seen.get(`${dayOf(s)}|${sub}`) ?? 0) + 1);
       for (const [k, n] of seen) if (n > 1) soft.classSubjectOnce.push(`${c}반 ${k.split("|")[0]}요일 ${k.split("|")[1]} ${n}번`);
     }
+  must("classSubjectOnce", soft.classSubjectOnce);
   if (on("timeOnce"))
     for (const [key, ss] of Object.entries(times)) {
       const seen = new Map<string, number>();
@@ -140,6 +176,8 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
   }
   if (on("noClump"))
     for (const g of [1, 2, 3] as Grade[]) {
+      // 옮길 수 있는 반 수업이 없는 학년(모든 칸이 타임·고정)은 세지 않음
+      if (!units.some((u) => u.grade === g && u.cls && !u.band && (u.pin?.length ?? 0) < u.hours)) continue;
       const busy = new Set(Object.entries(times).filter(([k]) => k.startsWith(`${g}|`)).flatMap(([, ss]) => ss));
       if (busy.size) longRuns(busy, `${g}학년 이동수업`, soft.noClump);
     }

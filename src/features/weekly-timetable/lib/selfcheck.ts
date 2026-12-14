@@ -4,16 +4,17 @@
 import assert from "node:assert/strict";
 import type { DesignatedSubject, SelectedSubjectHours } from "../../../types";
 import type { SemesterSettings } from "../../time-allocation/types";
-import { applyFixed, buildUnits, precheck, sortForAssign, teacherLoads, wholeGradeElectives } from "./units";
+import { applyFixed, buildUnits, parseCustomTime, parseShares, precheck, sortForAssign, splitUnits, teacherLoads, wholeGradeElectives } from "./units";
 import { solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
-import { buildExport, sheet1Workbook, timetableWorkbook } from "./export";
+import { buildExport, sheet1Workbook, shortName, timetableWorkbook, twoRowWorkbook } from "./export";
+import { importApin, importWorkbook } from "./excel";
 import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
 import { parseClassInfo } from "../../schedule-helper/lib/utils";
 import type { Unit } from "../types";
-import { defaultYearState, fixedAllows, parseSlots, type ExtraSubject, type FixedSt, type Grade, type WeeklyYearState } from "../types";
+import { GONGGANG, defaultYearState, fixedAllows, notClassVisit, parseSlots, withDefaults, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type WeeklyYearState } from "../types";
 
 const d = (subject: string, cat: string, sem1: number, sem2: number, splitWith?: string[]): DesignatedSubject =>
   ({ subject, category: "기초" as DesignatedSubject["category"], detailedCategory: cat, sem1, sem2, ...(splitWith ? { isSplit: true, splitWith } : {}) });
@@ -130,6 +131,46 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.deepEqual(cellsFor(us, ex, res, "class", "3-1")["화1"].map((l) => l.label), ["B타임"]);
   assert.equal(data.byRoom["3-9 (정보실)"]["화1"][0].top, "물리학II(B)");
   assert.ok(timetableWorkbook(data, ex.frame).SheetNames.join() === "1학년,3학년,교사별,교실별");
+}
+
+// 두 줄 시간표: 줄임말·반 줄·모든 반 같은 창체 칸·교과(군) 순서·시수·담임
+{
+  assert.equal(shortName({ kind: "선택", subject: "매체 의사소통", time: "B" }), "B매체의");
+  assert.equal(shortName({ kind: "선택", subject: "사회와 문화2", time: "G" }), "G사회와2"); // 분반 번호는 남김
+  assert.equal(shortName({ kind: "선택", subject: "매체 의사소통", time: "B" }, { "매체 의사소통": " 매체 " }), "B매체");
+  assert.equal(shortName({ kind: "지정", subject: "화법과 언어" }), "화법과 언어");
+  assert.equal(shortName({ kind: "지정", subject: "화법과 언어" }, { "화법과 언어": "화법언어" }), "화법언어");
+  const st: WeeklyYearState = { ...defaultYearState(), homeroom: { "1-2": "갑" }, abbr: { 국어: "국", 동아리: "동아" } };
+  st.frame = { ...st.frame, days: ["월", "화"], periods: { 월: 3, 화: 2 }, lunchAfter: 2, fixed: ["화1"] };
+  st.fixedSpec = { 화1: { kind: "창체", label: "동아리" } };
+  const mk = (u: Omit<Unit, "key" | "sem">, t: string): Unit => {
+    const key = `${u.grade}|1|${u.subject}|${u.target}`;
+    st.assign[key] = t;
+    return { ...u, key, sem: 1 };
+  };
+  const us = [
+    mk({ grade: 1, kind: "지정", subject: "국어", category: "국어", target: "1-1", cls: 1, hours: 2 }, "갑"),
+    mk({ grade: 1, kind: "지정", subject: "수학", category: "수학", target: "1-2", cls: 2, hours: 1 }, "가"),
+    mk({ grade: 3, kind: "선택", subject: "매체 의사소통", category: "국어", target: "A·3-1", time: "A", col: "3-1", room: "3-1 (어학실)", hours: 2 }, "을"),
+    mk({ grade: 1, kind: "공강", subject: GONGGANG, category: "", target: "1-2", cls: 2, hours: 1 }, "갑"),
+  ];
+  const res = { slots: { [us[0].key]: ["월1", "화2"], [us[1].key]: ["월2"], [us[2].key]: ["월2", "월3"], [us[3].key]: ["월3"] }, times: { "3|A": ["월2", "월3"] } };
+  const d = buildExport(us, st, res, { 1: 2, 2: 0, 3: 1 });
+  assert.deepEqual(d.teachers, ["갑", "을", "가"]); // 국어(편성표 첫 교과) 교사 먼저, 같은 교과는 이름 순
+  assert.deepEqual([...d.common], [["화1", "동아"]]);
+  assert.deepEqual(d.homeroomOf, { 갑: "1-2" });
+  assert.deepEqual(d.names.find((x) => x.name === "매체 의사소통"), { name: "매체 의사소통", sel: true, def: "매체의" });
+  assert.ok(d.names.some((x) => x.name === "동아리"));
+  const wb = twoRowWorkbook(d, st.frame, "제목", "2026 학년도 1학기", "학교");
+  const rows = XLSX.utils.sheet_to_json<(string | number)[]>(wb.Sheets["전체 교사 시간표"], { header: 1, defval: "" });
+  assert.deepEqual(rows[2], ["번호", "교사", "월", "월", "월", "화", "화", "시수", "교사", "담임", "비고"]);
+  assert.deepEqual(rows[3], ["", "", 1, 2, 3, 1, 2, "", "", "", ""]);
+  assert.deepEqual(rows[4], [1, "갑", "국", "", "공강", "동아", "국", 3, "갑", "1-2", ""]); // 공강은 시수에 셈, 창체는 안 셈
+  assert.deepEqual(rows[5], ["", "", "1-1", "", "1-2", "", "1-1", "", "", "", ""]);
+  assert.deepEqual(rows[6], [2, "을", "", "A매체의", "A매체의", "동아", "", 2, "을", "", ""]);
+  assert.deepEqual(rows[7], ["", "", "", "3-1", "3-1", "", "", "", "", "", ""]); // 선택은 교실 이름이 아니라 칸
+  assert.deepEqual(rows[8].slice(0, 4), [3, "가", "", "수학"]);
+  assert.equal(rows.length, 10);
 }
 
 // ③ 교사 배정 순서: 학년 → 학기 → 교과(군)(처음 나온 순) → 과목 → 대상(숫자 크기), 교과 모름·공강은 뒤
@@ -281,6 +322,232 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
     "2|2|한문|2-1:전원선택:2:한문", "2|2|한문|2-2:전원선택:2:한문",
     "2|2|없는과목|2-1:전원선택:3::확인", "2|2|없는과목|2-2:전원선택:3::확인",
   ]);
+}
+
+// 분담 수업: 교사 칸 읽기 → 교사마다 수업 나누기 → 계산·검사
+{
+  const ok = (t: string, h: number) => parseShares(t, h).shares.map((s) => `${s.teacher}${s.hours}`).join(",");
+  const err = (t: string, h: number) => parseShares(t, h).error ?? "";
+  assert.equal(ok("갑", 4), "갑4");
+  assert.equal(ok("갑 4", 4), "갑4");
+  assert.equal(ok("강사2", 3), "강사23"); // 붙여 쓴 숫자는 이름
+  assert.equal(ok("갑 2, 을 1, 병 1", 4), "갑2,을1,병1");
+  assert.equal(ok("갑(2)/을", 4), "갑2,을2"); // 시간 안 적은 한 명은 남은 시간
+  assert.equal(ok("갑 2시간 + 을 2시간", 4), "갑2,을2");
+  assert.equal(ok("", 4), "");
+  assert.match(err("갑 2", 4), /2시간만/);
+  assert.match(err("갑 2, 을 1", 4), /합 3/);
+  assert.match(err("갑, 을", 4), /두 명 이상/);
+  assert.match(err("갑 2, 갑 2", 4), /두 번/);
+  assert.match(err("갑 4, 을", 4), /남는 시간이 없음/);
+
+  const st: WeeklyYearState = { ...defaultYearState(), assign: {}, classFixed: {} };
+  st.frame = { ...st.frame, days: ["월", "화", "수", "목", "금"], periods: { 월: 4, 화: 4, 수: 4, 목: 4, 금: 4 }, lunchAfter: 2, fixed: [] };
+  const mk = (subject: string, target: string, hours: number, teacher: string, extra: Partial<Unit>): Unit => {
+    const key = `2|1|${subject}|${target}`;
+    st.assign[key] = teacher;
+    return { key, grade: 2, sem: 1, kind: "지정", subject, category: "", target, hours, ...extra };
+  };
+  const base = [
+    mk("국어", "2-1", 4, "갑 2, 을 1, 병", { cls: 1 }),
+    mk("국어", "2-2", 4, "갑 2, 을 2", { cls: 2 }),
+    mk("수학", "2-1", 3, "기", { cls: 1 }),
+    mk("수학", "2-2", 3, "기", { cls: 2 }),
+    mk("물리학", "A·2-1", 4, "정 2, 무 2", { kind: "선택", time: "A", col: "2-1" }),
+    mk("화학", "A·2-2", 4, "갑", { kind: "선택", time: "A", col: "2-2" }),
+  ];
+  const sp = splitUnits(base, st.assign);
+  assert.equal(sp.issues.length, 0);
+  assert.deepEqual(sp.units.map((u) => `${u.key}:${u.hours}${u.partial ? `/${u.timeHours}` : ""}`), [
+    "2|1|국어|2-1#갑:2", "2|1|국어|2-1#을:1", "2|1|국어|2-1#병:1", "2|1|국어|2-2#갑:2", "2|1|국어|2-2#을:2",
+    "2|1|수학|2-1:3", "2|1|수학|2-2:3", "2|1|물리학|A·2-1#정:2/4", "2|1|물리학|A·2-1#무:2/4", "2|1|화학|A·2-2:4",
+  ]);
+  assert.equal(sp.assign["2|1|국어|2-1#병"], "병");
+  assert.equal(sp.assign["2|1|수학|2-1"], "기");
+  assert.equal(splitUnits([base[0]], { [base[0].key]: "갑 3" }).issues[0].level, "불가");
+  const loads = teacherLoads(sp.units, sp.assign);
+  assert.equal(loads.find((l) => l.teacher === "갑")!.hours[1], 8); // 국어 2+2 + 화학 4
+  assert.equal(loads.find((l) => l.teacher === "정")!.hours[1], 2);
+
+  const pst = { ...st, assign: sp.assign };
+  const cls = { 1: 0, 2: 2, 3: 0 } as Record<Grade, number>;
+  const out = solve({ units: sp.units, st: pst, classes: cls, seed: 1, iterations: 100_000 });
+  const v = verify(sp.units, pst, cls, out.slots, out.times);
+  assert.equal(v.hard.length, 0, JSON.stringify(v.hard));
+  assert.equal(out.hard, 0);
+  const A = out.times["2|A"];
+  assert.equal(A.length, 4);
+  const jeong = out.slots["2|1|물리학|A·2-1#정"], mu = out.slots["2|1|물리학|A·2-1#무"];
+  assert.equal(jeong.length, 2);
+  assert.ok([...jeong, ...mu].every((s) => A.includes(s)) && new Set([...jeong, ...mu]).size === 4); // 타임 안, 같은 칸에서 안 겹침
+  assert.deepEqual(out.slots["2|1|화학|A·2-2"], A); // 안 나뉜 선택 수업은 타임 전체
+  assert.equal(v.soft.classSubjectOnce.length, 0); // 나눠도 같은 과목 하루 한 번은 과목 단위로 셈
+  // 검사기는 같은 칸 안 겹침·타임 밖을 따로 잡는다
+  const bad = verify(sp.units, pst, cls, { ...out.slots, "2|1|물리학|A·2-1#무": jeong }, out.times);
+  assert.ok(bad.hard.some((h) => h.text.includes("2학년 A·2-1") && h.text.includes("겹침")), JSON.stringify(bad.hard));
+
+  // 교사 배정 엑셀: 분담 글은 그대로, '담임' 시트도 읽음
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["교사", "학년", "학기", "과목", "대상"], ["갑 2, 을 1, 병", 2, 1, "국어", "2-1"]]), "담당");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["반", "담임"], ["2-1", "갑"], ["2-2", ""], ["엉뚱", "을"]]), "담임");
+  const im = importWorkbook(XLSX.write(wb, { type: "array", bookType: "xlsx" }), base, st.frame);
+  assert.equal(im.assign["2|1|국어|2-1"], "갑 2, 을 1, 병");
+  assert.deepEqual(im.homeroom, { "2-1": "갑" });
+
+  // 시간 번호(압핀의 A1·A2): 그 번호 시간에 고정
+  const lab = (t: string) => parseShares(t, 4, { time: "A" });
+  assert.deepEqual(lab("정 A1·A2, 무 A3·A4").shares.map((s) => s.idx), [[0, 1], [2, 3]]);
+  assert.match(lab("정 A1·A2, 무 2").error ?? "", /섞여/);
+  assert.match(lab("정 B1·B2, 무 A3·A4").error ?? "", /타임\(A\)이 아님/);
+  assert.match(lab("정 A1·A2, 무 A2·A3").error ?? "", /두 번/);
+  assert.match(parseShares("정 A1·A2, 무 A3·A4", 4).error ?? "", /반 수업/);
+  const lst = { ...st, assign: { ...st.assign, [base[4].key]: "정 A3·A4, 무 A1·A2" } };
+  const ls = splitUnits(base, lst.assign);
+  assert.equal(ls.issues.length, 0);
+  const lout = solve({ units: ls.units, st: { ...lst, assign: ls.assign }, classes: cls, seed: 2, iterations: 100_000 });
+  const lA = lout.times["2|A"];
+  assert.deepEqual(lout.slots["2|1|물리학|A·2-1#정"], [lA[2], lA[3]]);
+  assert.deepEqual(lout.slots["2|1|물리학|A·2-1#무"], [lA[0], lA[1]]);
+  assert.equal(verify(ls.units, { ...lst, assign: ls.assign }, cls, lout.slots, lout.times).hard.length, 0);
+  const lbad = verify(ls.units, { ...lst, assign: ls.assign }, cls, { ...lout.slots, "2|1|물리학|A·2-1#정": [lA[0], lA[1]], "2|1|물리학|A·2-1#무": [lA[2], lA[3]] }, lout.times);
+  assert.ok(lbad.hard.some((h) => h.text.includes("A3·A4이 아닌")), JSON.stringify(lbad.hard));
+}
+
+// 직접 만든 타임(G): 칸마다 과목과 시간 번호, 시간 수만 적은 과목은 계산이 정함
+{
+  const ct: CustomTime = { id: "g", grade: 3, sem: 2, time: "G", hours: 5, text: "3-1: 논리학 G1·G2, 스포츠 G3, 미술감상 G4, 논술 G5\n3-2\t심리학 2\t미술감상 1\t스포츠 1\t논술 1\n엉뚱한 줄" };
+  const pc = parseCustomTime(ct);
+  assert.deepEqual(pc.cols.map((c) => c.col), ["3-1", "3-2"]);
+  assert.equal(pc.errors.length, 1); // "엉뚱한 줄"
+  assert.match(parseCustomTime({ ...ct, text: "3-1: 논리학 G1·G2, 논술 G2·G3·G4·G5" }).errors[0], /두 번/);
+  const noSrc = { designated: { 1: [], 2: [], 3: [] }, categoryOf: new Map<string, string>(), timetables: [], settings: { 1: {}, 2: {}, 3: {} }, cross: {}, excluded: [] };
+  const cu = buildUnits({ ...noSrc, classes: { 1: 0, 2: 0, 3: 2 }, customTimes: [ct] });
+  assert.equal(cu.length, 8);
+  assert.deepEqual(cu.find((u) => u.subject === "논리학")!.hourIdx, [0, 1]);
+  assert.equal(cu.find((u) => u.subject === "심리학")!.hourIdx, undefined);
+  const gst: WeeklyYearState = { ...defaultYearState(), classFixed: {} };
+  gst.frame = { ...gst.frame, days: ["월", "화", "수", "목", "금"], periods: { 월: 4, 화: 4, 수: 4, 목: 4, 금: 4 }, lunchAfter: 2, fixed: [] };
+  const T: Record<string, string> = { 논리학: "가", 심리학: "나", 스포츠: "다", 미술감상: "라", 논술: "마" };
+  gst.assign = Object.fromEntries(cu.map((u) => [u.key, u.subject === "논술" && u.col === "3-2" ? "바" : T[u.subject]]));
+  const gcls = { 1: 0, 2: 0, 3: 2 } as Record<Grade, number>;
+  assert.equal(precheck(cu, gst, gcls).filter((i) => i.level === "불가").length, 0, JSON.stringify(precheck(cu, gst, gcls)));
+  const gout = solve({ units: cu, st: gst, classes: gcls, seed: 3, iterations: 100_000 });
+  const G = gout.times["3|G"];
+  assert.equal(G.length, 5);
+  assert.deepEqual(gout.slots[cu.find((u) => u.subject === "논리학")!.key], [G[0], G[1]]);
+  assert.deepEqual(gout.slots[cu.find((u) => u.subject === "논술" && u.col === "3-1")!.key], [G[4]]);
+  const gv = verify(cu, gst, gcls, gout.slots, gout.times);
+  assert.equal(gv.hard.length, 0, JSON.stringify(gv.hard)); // 스포츠·미술감상 교사는 3-2에서 계산이 다른 시간에 놓음
+  // 같은 교사가 같은 번호 시간에 두 칸 → 점검이 불가로 잡음
+  const two = { ...ct, text: "3-1: 논리학 G1·G2, 스포츠 G3, 미술감상 G4, 논술 G5\n3-2: 심리학 G1·G2, 미술감상 G3, 스포츠 G4, 논술 G5" };
+  const tu = buildUnits({ ...noSrc, classes: { 1: 0, 2: 0, 3: 2 }, customTimes: [two] });
+  const tst = { ...gst, assign: Object.fromEntries(tu.map((u) => [u.key, T[u.subject]])) };
+  assert.ok(precheck(tu, tst, gcls).some((i) => i.level === "불가" && i.text.includes("G5 시간에")));
+
+  // 압핀 시수표: 반 줄은 반·과목 이름, 타임 줄은 타임·칸, 없는 타임(G)은 직접 만든 타임으로
+  const ref: Unit[] = [
+    { key: "2|2|국어|2-1", grade: 2, sem: 2, kind: "지정", subject: "국어", category: "", target: "2-1", hours: 4, cls: 1 },
+    { key: "2|2|수학Ⅰ|2-1", grade: 2, sem: 2, kind: "지정", subject: "수학Ⅰ", category: "", target: "2-1", hours: 3, cls: 1 },
+    { key: "2|2|물리학|A·2-1", grade: 2, sem: 2, kind: "선택", subject: "물리학", category: "", target: "A·2-1", hours: 4, time: "A", col: "2-1" },
+  ];
+  const aw = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(aw, XLSX.utils.aoa_to_sheet([
+    ["시수표", "", "학년(계열)", 2, 3, ""],
+    ["교사", "과목", "타임(동시수업명)/반", 1, 1, "계"],
+    ["갑", "국어", "", 2, "", 2],
+    ["을", "국어", "", 2, "", 2],
+    ["기", "수학1", "", 3, "", 3],
+    ["정", "물리", "A1", 1, "", 1],
+    ["정", "물리", "A2", 1, "", 1],
+    ["무", "물리", "A3", 1, "", 1],
+    ["무", "물리", "A4", 1, "", 1],
+    ["가", "논리학", "G1", "", 1, 1],
+    ["가", "논리학", "G2", "", 1, 1],
+    ["다", "스포츠", "G3", "", 1, 1],
+    ["B공강", "BBB", "B", 3, "", 3],
+    ["경", "없는과목", "", 2, "", 2],
+    ["계", "", "", 15, 3, 18],
+  ]), "교사별 시수표");
+  const ap = importApin(XLSX.write(aw, { type: "array", bookType: "xlsx" }), ref, 2, [])!;
+  assert.ok(ap);
+  assert.equal(ap.assign["2|2|국어|2-1"], "갑 2, 을 2");
+  assert.equal(ap.assign["2|2|수학Ⅰ|2-1"], "기");
+  assert.equal(ap.assign["2|2|물리학|A·2-1"], "정 A1·A2, 무 A3·A4");
+  assert.equal(ap.assign["3|2|논리학|G·3-1"], "가");
+  assert.equal(ap.customTimes.length, 1);
+  assert.deepEqual([ap.customTimes[0].time, ap.customTimes[0].hours, ap.customTimes[0].text], ["G", 3, "3-1: 논리학 G1·G2, 스포츠 G3"]);
+  assert.equal(ap.unmatched.length, 2, JSON.stringify(ap.unmatched)); // 공강 줄, 없는 과목
+  assert.ok(ap.guessed.some((g) => g.includes("물리 → 물리학")), JSON.stringify(ap.guessed));
+  const notApin = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(notApin, XLSX.utils.aoa_to_sheet([["교사", "학년", "학기", "과목", "대상"]]), "담당");
+  assert.equal(importApin(XLSX.write(notApin, { type: "array", bookType: "xlsx" }), ref, 2, []), null);
+  // 올린 결과를 그대로 읽으면 수업·교사가 맞음
+  const au = buildUnits({ ...noSrc, classes: { 1: 0, 2: 0, 3: 1 }, customTimes: ap.customTimes });
+  const as = splitUnits(au, ap.assign);
+  assert.equal(as.issues.length, 0, JSON.stringify(as.issues));
+  assert.deepEqual(as.units.map((u) => `${u.subject}:${as.assign[u.key]}:${u.hourIdx}`), ["논리학:가:0,1", "스포츠:다:2"]);
+}
+
+// 4단계 원칙: 반드시·하루 최대·점심 끊기·공강/진로 빼기·몰림 빼기
+{
+  const wd = withDefaults({ principles: { noTriple: { on: false, weight: 1 } } } as Partial<WeeklyYearState>);
+  assert.equal(wd.principles.noTriple.on, false);
+  assert.equal(wd.principles.teacherMaxDay.n, 4); // 옛 저장 파일에 없는 원칙은 기본값
+  assert.ok(notClassVisit(GONGGANG) && notClassVisit("진 로") && !notClassVisit("진로 영어"));
+
+  const st: WeeklyYearState = { ...defaultYearState(), classFixed: {} };
+  st.frame = { ...st.frame, days: ["월", "화", "수", "목", "금"], periods: { 월: 6, 화: 6, 수: 6, 목: 6, 금: 6 }, lunchAfter: 4, fixed: [] };
+  const u = (subject: string, cls: number, hours: number, teacher: string, extra: Partial<Unit> = {}): Unit => {
+    const key = `1|1|${subject}|1-${cls}`;
+    st.assign[key] = teacher;
+    return { key, grade: 1, sem: 1, kind: "지정", subject, category: "", target: `1-${cls}`, hours, cls, ...extra };
+  };
+  const us = [u("국어", 1, 2, "갑"), u("진로", 1, 1, "갑"), u("수학", 1, 3, "을")];
+  const cls = { 1: 1, 2: 0, 3: 0 } as Record<Grade, number>;
+  const slots = { "1|1|국어|1-1": ["월1", "월2"], "1|1|진로|1-1": ["월3"], "1|1|수학|1-1": ["월4", "월5", "월6"] };
+  slots["1|1|진로|1-1"] = ["화1"];
+  const v0 = verify(us, st, cls, slots, {});
+  assert.equal(v0.soft.classSubjectOnce.length, 2); // 국어·수학 월요일 여러 번
+  assert.equal(v0.soft.noTriple.length, 1); // 을 월4~월6 — 점심 포함 이어짐
+  assert.equal(v0.soft.teacherMaxDay.length, 0); // 하루 4시간 이하
+  // 점심에서 끊기
+  const sl = { ...st, principles: { ...st.principles, noTriple: { ...st.principles.noTriple, breakLunch: true } } };
+  assert.equal(verify(us, sl, cls, slots, {}).soft.noTriple.length, 0);
+  // 반드시: 위반으로
+  const sm = { ...st, principles: { ...st.principles, classSubjectOnce: { on: true, weight: 2 as const, must: true } } };
+  const vm = verify(us, sm, cls, slots, {});
+  assert.equal(vm.soft.classSubjectOnce.length, 0);
+  assert.ok(vm.hard.some((h) => h.text.includes("반드시: 한 반에 같은 과목은 하루 한 번")), JSON.stringify(vm.hard));
+  // 하루 최대 2시간
+  const s2 = { ...st, principles: { ...st.principles, teacherMaxDay: { on: true, weight: 2 as const, n: 2 } } };
+  assert.equal(verify(us, s2, cls, slots, {}).soft.teacherMaxDay.length, 1); // 을 월 3시간
+  assert.equal(verify(us, { ...s2, limits: { 을: { blocked: [], maxPerDay: 3 } } }, cls, slots, {}).soft.teacherMaxDay.length, 0); // 교사별 최대가 있으면 그것만
+  // 공강·진로는 같은 반 두 번에서 빼기
+  const sv = { ...slots, "1|1|국어|1-1": ["월1", "화5"], "1|1|진로|1-1": ["월6"], "1|1|수학|1-1": ["화1", "수1", "목1"] };
+  assert.equal(verify(us, st, cls, sv, {}).soft.teacherClassOnce.length, 0); // 갑 월: 국어 + 진로
+  const hanmun = u("한문", 1, 1, "갑");
+  assert.equal(verify([...us, hanmun], st, cls, { ...sv, [hanmun.key]: ["월3"] }, {}).soft.teacherClassOnce.length, 1); // 국어 + 한문은 셈
+  // 몰림: 옮길 반 수업이 없는 학년은 세지 않음
+  const tu: Unit[] = [{ key: "2|1|물리학|A·2-1", grade: 2, sem: 1, kind: "선택", subject: "물리학", category: "", target: "A·2-1", hours: 3, time: "A", col: "2-1" }];
+  assert.equal(verify(tu, st, { 1: 0, 2: 1, 3: 0 } as Record<Grade, number>, { [tu[0].key]: ["월1", "월2", "월3"] }, { "2|A": ["월1", "월2", "월3"] }).soft.noClump.length, 0);
+  assert.equal(verify([...tu, { ...us[0], key: "2|1|국어|2-1", grade: 2, target: "2-1" }], st, { 1: 0, 2: 1, 3: 0 } as Record<Grade, number>, { [tu[0].key]: ["월1", "월2", "월3"], "2|1|국어|2-1": ["화1", "화2"] }, { "2|A": ["월1", "월2", "월3"] }).soft.noClump.length, 1);
+
+  // 점검: 주 6시간 과목은 5일에 하루 한 번 불가 — 반드시면 '불가'
+  const big = [u("영어", 2, 6, "병")];
+  assert.ok(precheck(big, st, { 1: 2, 2: 0, 3: 0 } as Record<Grade, number>).some((i) => i.level === "원칙" && i.text.includes("영어 주 6시간")));
+  assert.ok(precheck(big, sm, { 1: 2, 2: 0, 3: 0 } as Record<Grade, number>).some((i) => i.level === "불가" && i.text.includes("영어 주 6시간")));
+  // 계산: 반드시로 켜면 같은 과목 하루 두 번이 남지 않음
+  const sus = [u("국어", 1, 4, "갑"), u("수학", 1, 4, "을"), u("영어", 1, 4, "정"), u("과학", 1, 4, "무")];
+  const out = solve({ units: sus, st: sm, classes: cls, seed: 4, iterations: 100_000 });
+  const vv = verify(sus, sm, cls, out.slots, out.times);
+  assert.equal(out.hard, 0);
+  assert.equal(vv.hard.length, 0, JSON.stringify(vv.hard));
+  // 하루 최대 반드시: 한 교사 8시간을 하루 2시간까지
+  const s3 = { ...st, principles: { ...st.principles, teacherMaxDay: { on: true, weight: 2 as const, n: 2, must: true } } };
+  const mu = [u("국어", 1, 4, "갑"), u("국어", 2, 4, "갑")];
+  const out3 = solve({ units: mu, st: s3, classes: { 1: 2, 2: 0, 3: 0 } as Record<Grade, number>, seed: 5, iterations: 100_000 });
+  assert.equal(out3.hard, 0);
+  assert.equal(verify(mu, s3, { 1: 2, 2: 0, 3: 0 } as Record<Grade, number>, out3.slots, out3.times).hard.length, 0);
 }
 
 console.log("selfcheck ok —", units.length, "units");

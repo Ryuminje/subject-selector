@@ -8,7 +8,7 @@
 // 방법: 빠듯한 것부터 넣는 첫 배치 → 담금질(옮기기·맞바꾸기). 반드시 지킬 것 위반은 1건에 HARD 점, 원칙은 중요도(1~3)점.
 // ponytail: 담금질 한 가지뿐. 반드시 지킬 것 위반이 band-sim 수준에서 0이 안 되면 OR-Tools(CP-SAT)로 바꿀지 사용자에게 묻기로 함.
 
-import { fixedAllows, fixedOf, frameSlots, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
+import { fixedAllows, fixedOf, frameSlots, notClassVisit, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
 
 export const HARD = 1000;
 
@@ -71,7 +71,13 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
 
   // ── 원칙 가중치 ──
   const w = (k: PrincipleKey) => (st.principles[k]?.on ? st.principles[k].weight : 0);
-  const W = { triple: w("noTriple"), tco: w("teacherClassOnce"), cso: w("classSubjectOnce"), timeOnce: w("timeOnce"), amPm: w("amPm"), clump: w("noClump") };
+  const W = { triple: w("noTriple"), tco: w("teacherClassOnce"), cso: w("classSubjectOnce"), timeOnce: w("timeOnce"), amPm: w("amPm"), clump: w("noClump"), maxDay: w("teacherMaxDay") };
+  // '반드시'로 켠 원칙은 원칙 점수가 아니라 위반으로 셈
+  const must = (k: PrincipleKey) => !!(st.principles[k]?.on && st.principles[k].must);
+  const mustCso = must("classSubjectOnce");
+  const mustMaxDay = must("teacherMaxDay");
+  const dayCap = st.principles.teacherMaxDay?.n ?? 99;
+  const lunchBreak = !!st.principles.noTriple?.breakLunch;
 
   // ── 교사·반·과목 번호 ──
   const teacherIds = new Map<string, number>();
@@ -84,14 +90,16 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   const blockedIdx = (u: Unit) => new Set(idxs(st.limits[st.assign[u.key]?.trim() ?? ""]?.blocked ?? []));
   const classIds = new Map<string, number>();
   const classGrade: number[] = [];
-  const cid = (g: Grade, k: number) => {
-    const key = `${g}-${k}`;
+  const isCol: boolean[] = []; // 반이 아니라 선택 타임의 칸(교실) — 분담 수업이 그 칸 안에서 시간을 나눠 씀
+  const addClass = (key: string, g: Grade, col: boolean) => {
     if (!classIds.has(key)) {
       classIds.set(key, classIds.size);
       classGrade.push(g);
+      isCol.push(col);
     }
     return classIds.get(key)!;
   };
+  const cid = (g: Grade, k: number) => addClass(`${g}-${k}`, g, false);
   const subjIds = new Map<string, number>();
   const sid = (s: string) => (subjIds.has(s) ? subjIds.get(s)! : (subjIds.set(s, subjIds.size), subjIds.size - 1));
 
@@ -104,10 +112,12 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     if (u.time && !tkOf.has(`${u.grade}|${u.time}`)) {
       tkOf.set(`${u.grade}|${u.time}`, timeKeys.length);
       timeKeys.push(`${u.grade}|${u.time}`);
-      timeHours.push(u.hours);
+      timeHours.push(u.timeHours ?? u.hours);
       timeGrade.push(u.grade);
     }
   for (const g of [1, 2, 3] as Grade[]) if (units.some((u) => u.grade === g && u.cls)) for (let k = 1; k <= inp.classes[g]; k++) cid(g, k);
+  // 옮길 수 있는 반 수업이 없는 학년(모든 칸이 타임·고정)은 이동수업 몰림을 피할 수 없어 세지 않음
+  const clumpGrade = [0, 1, 2, 3].map((g) => units.some((u) => u.grade === g && u.cls && !u.band && (u.pin?.length ?? 0) < u.hours));
 
   // ── 사건(event) ──
   const kind: number[] = [];
@@ -123,6 +133,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   const timeTeachers: number[][] = timeKeys.map(() => []); // tk → 선택 칸 교사들(중복 = 한 타임에 두 칸)
   const timeBlocked: Set<number>[] = timeKeys.map(() => new Set());
   const timeB: number[][] = timeKeys.map(() => []); // tk → B 사건들
+  const fixedIdx = new Set<number>(); // 타임 안 시간 번호가 정해진 B 사건
 
   const gradeSlotsOf = (g: Grade) => {
     const fixed = new Set<string>();
@@ -131,6 +142,26 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   };
 
   units.forEach((u, ui) => {
+    if (u.time && u.partial) {
+      // 분담된 선택 수업: 타임의 몇 번째 시간을 쓸지 고르는 B 사건(구획과 같음). 겹침은 같은 칸(교실) 안에서 셈
+      const tk = tkOf.get(`${u.grade}|${u.time}`)!;
+      const c = addClass(`${u.grade}|${u.col}`, u.grade, true);
+      const t = tid(u);
+      for (let h = 0; h < u.hours; h++) {
+        if (u.hourIdx) fixedIdx.add(kind.length); // 시간 번호(A1·A2)가 정해진 수업 — 계산이 바꾸지 않음
+        timeB[tk].push(kind.length);
+        kind.push(K.B);
+        evUnit.push(ui);
+        evTeacher.push(t);
+        evClass.push(c);
+        evSubj.push(sid(u.subject));
+        slot.push(-1);
+        evTk.push(tk);
+        hIdx.push(u.hourIdx?.[h] ?? 0);
+        domain.push([]);
+      }
+      return;
+    }
     if (u.time) {
       const tk = tkOf.get(`${u.grade}|${u.time}`)!;
       const t = tid(u);
@@ -195,6 +226,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   const T = teacherIds.size;
   const C = classIds.size;
   const NS = subjIds.size;
+  const skipVisit = [...subjIds.keys()].map(notClassVisit); // 과목 번호 순(삽입 순 = 번호)
   const TK = timeKeys.length;
   const inDom = domain.map((d) => {
     const b = new Uint8Array(S);
@@ -210,7 +242,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   const cB: number[][] = Array.from({ length: C }, () => []);
   const gH: number[][] = [[], [], [], []];
   const gClasses: number[][] = [[], [], [], []];
-  for (let c = 0; c < C; c++) gClasses[classGrade[c]].push(c);
+  for (let c = 0; c < C; c++) if (!isCol[c]) gClasses[classGrade[c]].push(c);
   for (let e = 0; e < E; e++) {
     if (kind[e] === K.H) {
       gH[timeGrade[evTk[e]]].push(e);
@@ -243,12 +275,12 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   };
   let hardPart = 0;
 
-  /** cnt 기준, 같은 날 이어진 칸(점심 포함 이어짐) 중 3칸째부터 1점 */
-  function runs(): number {
+  /** cnt 기준, 같은 날 이어진 칸 중 3칸째부터 1점. breakLunch 면 점심 앞뒤는 끊어 셈 */
+  function runs(breakLunch = false): number {
     let pen = 0;
     let run = 0;
     for (let s = 0; s < S; s++) {
-      if (s > 0 && dayOf[s] !== dayOf[s - 1]) run = 0;
+      if (s > 0 && (dayOf[s] !== dayOf[s - 1] || (breakLunch && perOf[s] === st.frame.lunchAfter + 1))) run = 0;
       run = cnt[s] > 0 ? run + 1 : 0;
       if (run >= 3) pen++;
     }
@@ -268,9 +300,15 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     }
     for (let d = 0; d < D; d++) if (perDay[d] > maxDay[t]) hard += perDay[d] - maxDay[t];
     let soft = 0;
-    if (W.triple) soft += W.triple * runs();
+    if (W.maxDay && maxDay[t] === 99)
+      for (let d = 0; d < D; d++)
+        if (perDay[d] > dayCap) {
+          if (mustMaxDay) hard += perDay[d] - dayCap;
+          else soft += W.maxDay * (perDay[d] - dayCap);
+        }
+    if (W.triple) soft += W.triple * runs(lunchBreak);
     if (W.tco) {
-      for (const e of tEvents[t]) if (kind[e] !== K.H && bump(dayOf[slotOf(e)] * C + evClass[e]) > 1) soft += W.tco;
+      for (const e of tEvents[t]) if (kind[e] !== K.H && !isCol[evClass[e]] && !skipVisit[evSubj[e]] && bump(dayOf[slotOf(e)] * C + evClass[e]) > 1) soft += W.tco;
       clearDc();
     }
     hardPart = hard;
@@ -278,19 +316,26 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   }
 
   function classCost(c: number): number {
+    // 같은 타임 안 구획(칸이면 분담 수업) 시간이 겹치면 위반
+    let hard = 0;
+    for (const e of cB[c]) if (bump(evTk[e] * 64 + hIdx[e]) > 1) hard++;
+    clearDc();
+    if (isCol[c]) {
+      hardPart = hard; // 칸: 반 겹침·원칙은 반 쪽에서 셈
+      return 0;
+    }
     cnt.fill(0);
     for (const e of cL[c]) cnt[slot[e]]++;
     for (const e of gH[classGrade[c]]) cnt[slot[e]]++;
-    let hard = 0;
     for (let s = 0; s < S; s++) if (cnt[s] > 1) hard += cnt[s] - 1;
-    // 같은 타임 안 구획 시간이 겹치면(구획 학점이 타임 시수보다 많으면) 위반
-    for (const e of cB[c]) if (bump(evTk[e] * 64 + hIdx[e]) > 1) hard++;
-    clearDc();
     let soft = 0;
     if (W.cso) {
-      for (const e of cL[c]) if (bump(dayOf[slot[e]] * NS + evSubj[e]) > 1) soft += W.cso;
-      for (const e of cB[c]) if (bump(dayOf[slotOf(e)] * NS + evSubj[e]) > 1) soft += W.cso;
+      let n = 0;
+      for (const e of cL[c]) if (bump(dayOf[slot[e]] * NS + evSubj[e]) > 1) n++;
+      for (const e of cB[c]) if (bump(dayOf[slotOf(e)] * NS + evSubj[e]) > 1) n++;
       clearDc();
+      if (mustCso) hard += n;
+      else soft += W.cso * n;
     }
     if (W.amPm) {
       // 주 3시간 이상 과목이 오전만·오후만이면 1점
@@ -321,7 +366,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
         const am = timeH[tk].filter((x) => isAm(slot[x])).length;
         if (am === 0 || am === timeH[tk].length) soft += W.amPm;
       }
-    if (W.clump) {
+    if (W.clump && clumpGrade[g]) {
       cnt.fill(0);
       for (const e of hs) cnt[slot[e]]++;
       soft += W.clump * runs();
@@ -424,12 +469,22 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
 
   // ── 첫 배치: 일단 아무 데나 놓고, 타임 → 반 수업(쓸 수 있는 칸이 적은 것부터) 순서로 비용이 가장 작은 칸에 다시 놓는다 ──
   for (let e = 0; e < E; e++) if (kind[e] !== K.B) slot[e] = domain[e][ri(domain[e].length)];
+  // 시간 번호가 정해지지 않은 구획·분담 시간은 같은 반(칸)에서 정해진 번호를 피해 차례로
+  const usedIdx = new Map<string, Set<number>>();
+  for (const e of fixedIdx) {
+    const k = `${evClass[e]}|${evTk[e]}`;
+    if (!usedIdx.has(k)) usedIdx.set(k, new Set());
+    usedIdx.get(k)!.add(hIdx[e]);
+  }
   const groupIdx = new Map<string, number>();
   for (let e = 0; e < E; e++)
-    if (kind[e] === K.B) {
+    if (kind[e] === K.B && !fixedIdx.has(e)) {
       const k = `${evClass[e]}|${evTk[e]}`;
-      const i = groupIdx.get(k) ?? 0;
-      hIdx[e] = i % Math.max(1, timeHours[evTk[e]]);
+      const H = Math.max(1, timeHours[evTk[e]]);
+      const used = usedIdx.get(k);
+      let i = groupIdx.get(k) ?? 0;
+      for (let n = 0; n < H && used?.has(i % H); n++) i++;
+      hIdx[e] = i % H;
       groupIdx.set(k, i + 1);
     }
   recalcAll();
@@ -463,7 +518,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   // ── 담금질 ──
   const Ls = order.filter((e) => kind[e] === K.L);
   const Hs = order.filter((e) => kind[e] === K.H);
-  const Bs = [...Array(E).keys()].filter((e) => kind[e] === K.B);
+  const Bs = [...Array(E).keys()].filter((e) => kind[e] === K.B && !fixedIdx.has(e));
   let bestH = totH;
   let bestS = totS;
   let bestSlot = slot.slice();
@@ -529,6 +584,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
       const j = (hIdx[e] + 1 + ri(H - 1)) % H;
       touch(e);
       const other = cB[evClass[e]].find((f) => f !== e && evTk[f] === evTk[e] && hIdx[f] === j);
+      if (other !== undefined && fixedIdx.has(other)) continue; // 번호가 정해진 시간과는 맞바꾸지 않음
       if (other !== undefined) {
         touch(other);
         set(other, hIdx[e], 1);
@@ -566,14 +622,14 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   const out: SolveOutput = { slots: {}, times: {}, hard, soft: totS, ms: Date.now() - t0 };
   timeKeys.forEach((key, tk) => (out.times[key] = timeH[tk].map((e) => slotNames[slot[e]])));
   for (let e = 0; e < E; e++) if (kind[e] !== K.H) (out.slots[units[evUnit[e]].key] ??= []).push(slotNames[slotOf(e)]);
-  for (const u of units) if (u.time) out.slots[u.key] = out.times[`${u.grade}|${u.time}`] ?? [];
+  for (const u of units) if (u.time && !u.partial) out.slots[u.key] = out.times[`${u.grade}|${u.time}`] ?? [];
   onProgress?.({ iter: N, total: hard * HARD + totS, best: hard * HARD + totS, bestHard: hard });
   return out;
 }
 
 /** 계산에 쓴 입력의 지문(입력이 바뀌었는지 보려는 것) */
 export function inputSig(inp: Pick<SolveInput, "units" | "st" | "classes">): string {
-  const txt = JSON.stringify([inp.units.map((u) => [u.key, u.hours, u.band ?? "", u.pin?.join() ?? ""]), inp.st.frame, inp.st.classFixed, inp.st.fixedSpec ?? {}, inp.st.classFixedSpec ?? {}, inp.st.fixedSubjects, inp.st.assign, inp.st.limits, inp.st.principles, inp.classes]);
+  const txt = JSON.stringify([inp.units.map((u) => [u.key, u.hours, u.band ?? "", u.pin?.join() ?? "", u.hourIdx?.join() ?? "", u.timeHours ?? ""]), inp.st.frame, inp.st.classFixed, inp.st.fixedSpec ?? {}, inp.st.classFixedSpec ?? {}, inp.st.fixedSubjects, inp.st.assign, inp.st.limits, inp.st.principles, inp.classes]);
   let h = 5381;
   for (let i = 0; i < txt.length; i++) h = (Math.imul(h, 33) ^ txt.charCodeAt(i)) >>> 0;
   return h.toString(36);

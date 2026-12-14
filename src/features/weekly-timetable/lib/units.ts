@@ -5,7 +5,7 @@ import type { DesignatedSubject, SelectedSubjectHours } from "../../../types";
 import { defaultSemesterSettings, semesterKeyOf, type SemesterSettings, type TimeAllocGradeState } from "../../time-allocation/types";
 import { bandList, computeFixedBands, totalTimes } from "../../time-allocation/lib/bands";
 import { timeLabel } from "../../time-allocation/lib/studentRows";
-import { GONGGANG, fixedAllows, fixedOf, frameSlots, specOf, type ExtraSubject, type FixedSt, type Grade, type Sem, type Unit, type WeeklyYearState } from "../types";
+import { GONGGANG, fixedAllows, fixedOf, frameSlots, notClassVisit, specOf, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type Sem, type Unit, type WeeklyYearState } from "../types";
 
 export const norm = (s: string) => s.replace(/\s/g, "").replace(/\d+$/, "");
 
@@ -28,6 +28,8 @@ export interface UnitSources {
   excluded: string[];
   /** ② 수업 목록에서 직접 추가한 반 수업. 그 학년에 같은 이름 과목이 이미 있으면 넣지 않음(교사 배정 키가 겹침) */
   extra?: ExtraSubject[];
+  /** 이 탭에서 만든 타임(예: G). 선택과목 변경 탭에 같은 이름 타임이 있으면 이것을 씀 */
+  customTimes?: CustomTime[];
   /** 학년 전원이 듣는 선택과목(wholeGradeElectives) — 반마다 수업으로 넣음. 시수는 selectedHours(편성표 선택과목)에서 */
   wholeGrade?: Partial<Record<Grade, WholeGrade[]>>;
   selectedHours?: Partial<Record<Grade, SelectedSubjectHours[]>>;
@@ -150,13 +152,25 @@ export function buildUnits(src: UnitSources): Unit[] {
           push({ grade, sem, kind: "전원선택", subject: w.subject, category: row?.detailedCategory, target: `${grade}-${k}`, cls: k, hours: h, note });
       }
 
+      // 직접 만든 타임: 칸마다 과목(시간 번호가 있으면 그 시간에 고정). 과목이 타임 전체가 아니면 partial
+      const custom = (src.customTimes ?? []).filter((c) => c.grade === grade && c.sem === sem && c.time.trim());
+      for (const ct of custom) {
+        const time = ct.time.trim();
+        for (const { col, room, subjects } of parseCustomTime(ct).cols)
+          for (const s of subjects) {
+            const part = s.hours < ct.hours;
+            push({ grade, sem, kind: "선택", subject: s.teacher, target: `${time}·${col}`, time, col, room, hours: s.hours, timeHours: ct.hours, ...(part ? { partial: true, ...(s.idx ? { hourIdx: s.idx } : {}) } : {}), note: "직접 만든 타임" });
+          }
+      }
+      const customNames = new Set(custom.map((c) => c.time.trim()));
+
       const tt = src.timetables.find((t) => t.grade === grade && t.sem === sem);
       if (!tt) continue;
       // 시간표 칸에 적힌 구획 이름(예: "논술", "체육/진로")은 위에서 반별로 이미 넣었으므로 건너뛴다
       const commonNames = new Set(common.map((c) => norm(c.name)));
       const isBandCell = (s: string) => s.split(/[+/·,]/).map(norm).filter(Boolean).every((p) => commonNames.has(p));
       const timeHours = st?.common?.hours ?? 3;
-      for (const time of tt.slots)
+      for (const time of tt.slots.filter((t) => !customNames.has(t)))
         for (const [rawCol, cell] of Object.entries(tt.data[time] ?? {})) {
           const subject = (cell?.subject ?? "").trim();
           if (!subject || (commonNames.size && isBandCell(subject))) continue;
@@ -211,6 +225,131 @@ export interface Issue {
   level: "불가" | "원칙" | "경고" | "정보";
   text: string;
 }
+export interface Share {
+  teacher: string; // 교사(타임 직접 만들기에서는 과목)
+  hours: number;
+  idx?: number[]; // 시간 번호(0부터). "김교사 A1·A2" → [0,1]
+}
+export const hourLabel = (time: string, idx: number[]) => idx.map((i) => `${time}${i + 1}`).join("·");
+export interface ShareOpts {
+  time?: string; // 타임 수업이면 그 타임 이름 — 시간 번호(A1·A2)를 쓸 수 있음
+  allowed?: number[]; // 쓸 수 있는 시간 번호(없으면 0 ~ hours-1)
+  what?: string; // 글에 나오는 이름의 종류("교사" / "과목")
+}
+/**
+ * 교사 칸 글 → 분담. "김교사 2, 이교사 1" · "김교사(2)/이교사" · "김교사 2 + 이교사 2" · "김교사 A1·A2, 이교사 A3·A4".
+ * 시간 수는 이름 뒤에 띄어 쓰거나 괄호로(붙여 쓴 "강사2"는 이름). 시간을 안 적은 교사는 1명까지 — 남은 시간을 맡음.
+ * 시간 번호(압핀의 A1·A2)를 적으면 그 수(시간)만큼 맡고, 계산은 그 번호 시간에 놓음. 적으려면 모든 교사가 적어야 함.
+ */
+export function parseShares(text: string, hours: number, o: ShareOpts = {}): { shares: Share[]; error?: string } {
+  const what = o.what ?? "교사";
+  const parts = text.split(/[,/+]/).map((s) => s.trim()).filter(Boolean);
+  const shares: Share[] = [];
+  for (const p of parts) {
+    const lab = /^(.+?)\s+([A-Za-z]+\d+(?:\s*[·.\s]\s*[A-Za-z]+\d+)*)$/.exec(p);
+    if (lab) {
+      const labels = lab[2].match(/[A-Za-z]+\d+/g)!;
+      if (!o.time) return { shares: [], error: `반 수업에는 시간 번호(${labels[0]})를 쓸 수 없음` };
+      const wrong = labels.find((l) => l.replace(/\d+$/, "").toUpperCase() !== o.time!.toUpperCase());
+      if (wrong) return { shares: [], error: `${wrong}: 이 수업의 타임(${o.time})이 아님` };
+      shares.push({ teacher: lab[1].trim(), hours: labels.length, idx: labels.map((l) => Number(l.match(/\d+$/)![0]) - 1) });
+      continue;
+    }
+    const m = /^(.+?)(?:\s+|\s*\()(\d+)\s*(?:시간)?\s*\)?$/.exec(p);
+    shares.push(m ? { teacher: m[1].trim(), hours: Number(m[2]) } : { teacher: p, hours: 0 });
+  }
+  const withIdx = shares.filter((s) => s.idx);
+  if (withIdx.length) {
+    if (withIdx.length < shares.length) return { shares: [], error: `시간 번호를 적은 ${what}와 안 적은 ${what}가 섞여 있음` };
+    const all = withIdx.flatMap((s) => s.idx!);
+    if (new Set(all).size < all.length) return { shares: [], error: "같은 시간 번호가 두 번 적혀 있음" };
+    const allowed = o.allowed ?? Array.from({ length: hours }, (_, i) => i);
+    const out = all.find((i) => !allowed.includes(i));
+    if (out !== undefined) return { shares: [], error: `${o.time}${out + 1}: 이 수업 시간(${hourLabel(o.time!, allowed)}) 밖` };
+  }
+  if (shares.length <= 1) {
+    if (shares[0]?.hours && shares[0].hours !== hours) return { shares: [], error: `${shares[0].hours}시간만 적혀 있음(수업은 ${hours}시간)` };
+    return { shares: shares.map((s) => ({ ...s, hours })) };
+  }
+  if (new Set(shares.map((s) => s.teacher)).size < shares.length) return { shares: [], error: `같은 ${what}가 두 번 적혀 있음` };
+  const blank = shares.filter((s) => !s.hours);
+  if (blank.length > 1) return { shares: [], error: `시간을 안 적은 ${what}가 ${what === "교사" ? "두 명" : "두 개"} 이상` };
+  const sum = shares.reduce((a, s) => a + s.hours, 0);
+  if (blank.length) {
+    if (sum >= hours) return { shares: [], error: `적은 시간 합 ${sum} — ${blank[0].teacher}에게 남는 시간이 없음(수업은 ${hours}시간)` };
+    blank[0].hours = hours - sum;
+  } else if (sum !== hours) return { shares: [], error: `나눈 시간 합 ${sum} ≠ 수업 ${hours}시간` };
+  return { shares };
+}
+
+/** 수업 하나의 교사 칸 읽기(③ 화면과 계산이 같은 규칙을 쓰도록) */
+export const unitShares = (u: Unit, text: string) =>
+  parseShares(text, u.hours, u.time ? { time: u.time, allowed: u.hourIdx ?? Array.from({ length: u.timeHours ?? u.hours }, (_, i) => i) } : {});
+
+/** 직접 만든 타임 읽기: 한 줄 = 칸 하나. "3-1: 논리학 G1·G2, 스포츠 G3" 또는 엑셀에서 붙인 "3-1⇥논리학 2⇥논술 1" */
+export function parseCustomTime(ct: CustomTime): { cols: { col: string; room: string; subjects: Share[] }[]; errors: string[] } {
+  const cols: { col: string; room: string; subjects: Share[] }[] = [];
+  const errors: string[] = [];
+  const name = `${ct.grade}학년 ${ct.sem}학기 ${ct.time}타임`;
+  if (!ct.time.trim()) errors.push(`${name}: 타임 이름이 비어 있음`);
+  if (!(ct.hours >= 1)) errors.push(`${name}: 타임 시수가 없음`);
+  for (const line of ct.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+    let room = "";
+    let rest = "";
+    if (line.includes("\t")) {
+      const cells = line.split("\t").map((c) => c.trim()).filter(Boolean);
+      [room, rest] = [cells[0] ?? "", cells.slice(1).join(", ")];
+    } else {
+      const m = /^(.+?)\s*:\s*(.+)$/.exec(line);
+      if (m) [room, rest] = [m[1], m[2]];
+    }
+    if (!room || !rest) {
+      errors.push(`${name} "${line}": "칸: 과목 시간, 과목 시간" 모양이 아님`);
+      continue;
+    }
+    const col = room.replace(/\s*\(.*\)\s*$/, "").trim();
+    if (cols.some((c) => c.col === col)) {
+      errors.push(`${name} ${col}: 같은 칸이 두 번 적혀 있음`);
+      continue;
+    }
+    const { shares, error } = parseShares(rest, ct.hours, { time: ct.time.trim(), what: "과목" });
+    if (error) errors.push(`${name} ${col}: ${error}`);
+    else cols.push({ col, room, subjects: shares });
+  }
+  return { cols, errors };
+}
+
+/**
+ * 분담 수업을 교사마다 수업 하나로 나눈다(계산·검사·내보내기는 이 목록을 씀. ③ 화면은 나누기 전 목록).
+ * 나뉜 수업의 키는 `${원래 키}#${교사}`. 교사가 한 명이면 원래 수업·키 그대로(예전 결과가 계속 맞음).
+ * 선택 수업이 나뉘면 partial — 타임의 몇 시간만 쓰고, 어느 시간인지는 계산기가 고름.
+ */
+export function splitUnits(units: Unit[], assign: Record<string, string>): { units: Unit[]; assign: Record<string, string>; issues: Issue[] } {
+  const out: Unit[] = [];
+  const a: Record<string, string> = {};
+  const issues: Issue[] = [];
+  for (const u of units) {
+    const raw = assign[u.key]?.trim() ?? "";
+    const { shares, error } = unitShares(u, raw);
+    if (error) issues.push({ level: "불가", text: `${u.grade}학년 ${u.sem}학기 ${u.subject} ${u.target}: 교사 칸 "${raw}" — ${error}` });
+    if (shares.length <= 1) {
+      // 한 교사가 시간 번호를 적었고 타임 일부만 쓰는 수업이면 그 번호에 고정
+      out.push(shares[0]?.idx && u.partial ? { ...u, hourIdx: shares[0].idx } : u);
+      if (shares[0]) a[u.key] = shares[0].teacher;
+      continue;
+    }
+    let p = 0;
+    for (const s of shares) {
+      const key = `${u.key}#${s.teacher}`;
+      const idx = s.idx ?? u.hourIdx?.slice(p, p + s.hours);
+      out.push({ ...u, key, hours: s.hours, ...(u.pin ? { pin: u.pin.slice(p, p + s.hours) } : {}), ...(u.time ? { partial: true, timeHours: u.timeHours ?? u.hours, ...(idx ? { hourIdx: idx } : {}) } : {}) });
+      a[key] = s.teacher;
+      p += s.hours;
+    }
+  }
+  return { units: out, assign: a, issues };
+}
+
 export interface TeacherLoad {
   teacher: string;
   hours: Record<Sem, number>;
@@ -264,7 +403,11 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
   const issues: Issue[] = [];
   const dayOf = (s: string) => s.replace(/\d+$/, "");
   const timesOf = (grade: Grade, sem: Sem) => [...new Set(units.filter((u) => u.grade === grade && u.sem === sem && u.time).map((u) => u.time!))];
-  const timeHoursOf = (grade: Grade, sem: Sem) => units.find((u) => u.grade === grade && u.sem === sem && u.time)?.hours ?? 0;
+  // 타임마다 시수가 다를 수 있음(예: 3학년 A~F 4시간, G 5시간)
+  const th = new Map<string, number>();
+  for (const u of units) if (u.time) th.set(`${u.grade}|${u.sem}|${u.time}`, Math.max(th.get(`${u.grade}|${u.sem}|${u.time}`) ?? 0, u.timeHours ?? u.hours));
+  const hoursOfTime = (grade: Grade, sem: Sem, time: string) => th.get(`${grade}|${sem}|${time}`) ?? 0;
+  const timesHours = (grade: Grade, sem: Sem) => timesOf(grade, sem).reduce((a, T) => a + hoursOfTime(grade, sem, T), 0);
 
   // 1) 반(학급) 주당 시수 vs 쓸 수 있는 칸
   for (const grade of [1, 2, 3] as Grade[])
@@ -272,10 +415,10 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
       const us = units.filter((u) => u.grade === grade && u.sem === sem);
       if (!us.length) continue;
       const times = timesOf(grade, sem);
-      const timeHours = timeHoursOf(grade, sem);
+      const busy = timesHours(grade, sem);
       const common = gradeSlots(st, grade, classes[grade]);
-      if (times.length * timeHours > common.length)
-        issues.push({ level: "불가", text: `${grade}학년 ${sem}학기: 타임 ${times.length}개 × ${timeHours}시간 > 모든 반이 비어 있는 칸 ${common.length}개` });
+      if (busy > common.length)
+        issues.push({ level: "불가", text: `${grade}학년 ${sem}학기: 타임 ${times.length}개 ${busy}시간 > 모든 반이 비어 있는 칸 ${common.length}개` });
       const noBand = us.filter((u) => u.cls && u.kind === "구획" && times.length && !u.band);
       if (noBand.length) issues.push({ level: "경고", text: `${grade}학년 ${sem}학기: 구획 ${[...new Set(noBand.map((u) => u.subject))].join("·")}이 들어갈 타임을 모름(타임 배정 탭의 학생 명단 확인) — 반 수업으로 계산` });
       const empty: number[] = [];
@@ -283,7 +426,7 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
       for (const c of [...new Set(us.filter((u) => u.cls).map((u) => u.cls!))]) {
         const own = us.filter((u) => u.cls === c && !u.band);
         const pinOf = (u: Unit) => Math.min(u.pin?.length ?? 0, u.hours);
-        const hours = own.reduce((a, u) => a + u.hours, 0) + times.length * timeHours;
+        const hours = own.reduce((a, u) => a + u.hours, 0) + busy;
         const pinned = own.reduce((a, u) => a + pinOf(u), 0); // 공강·과목 지정으로 자리가 정해진 시간
         const okHours = own.filter((u) => st.fixedSubjects.includes(u.subject)).reduce((a, u) => a + u.hours - pinOf(u), 0);
         const fixedList = fixedOf(st, grade, c);
@@ -295,6 +438,13 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
         else if (rest > normal + open) issues.push({ level: "불가", text: `${grade}-${c}반 ${sem}학기: 자리가 정해지지 않은 수업 ${rest}시간 > 쓸 수 있는 칸 ${normal + open}개(고정 칸 중 창체·공강·과목 지정 칸 제외)` });
         else empty.push(normal + Math.min(open, okHours) - rest);
         for (const u of own) if ((u.pin?.length ?? 0) > u.hours) issues.push({ level: "불가", text: `${grade}-${c}반 ${sem}학기: ${u.subject} 지정 칸 ${u.pin!.length}개 > 시수 ${u.hours}시간` });
+        const cso = st.principles.classSubjectOnce;
+        if (cso?.on) {
+          const bySubj = new Map<string, number>(); // 나눠 맡은 수업도 과목 하나로
+          for (const u of own) bySubj.set(u.subject, (bySubj.get(u.subject) ?? 0) + u.hours);
+          for (const [sub, hh] of bySubj)
+            if (hh > st.frame.days.length) issues.push({ level: cso.must ? "불가" : "원칙", text: `${grade}-${c}반 ${sem}학기: ${sub} 주 ${hh}시간 > ${st.frame.days.length}일 → '같은 과목 하루 한 번'을 지킬 수 없음` });
+        }
         for (const s of fixedList) {
           const sp = specOf(st, grade, c, s);
           if (sp.kind === "과목" && !own.some((u) => u.subject === sp.subject)) missingPin.set(`${s} ${sp.subject}`, [...(missingPin.get(`${s} ${sp.subject}`) ?? []), c]);
@@ -316,34 +466,41 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
   // 1-2) 타임끼리: 한 학년 타임이 그 학년이 쓸 수 있는 칸을 다 채우면, 다른 학년 타임은 그 타임들 안에만 놓일 수 있다.
   //      이때 선택 칸 교사가 겹치는 타임끼리는 같은 칸에 못 놓으므로, 시간 단위로 짝(이분 매칭)이 다 지어지는지 본다.
   for (const sem of [1, 2] as Sem[]) {
-    const teachersOf = new Map<string, Set<string>>(); // `${grade}${time}` → 선택 칸 교사
+    // 타임 한 시간(`${grade}|${time}` + 번호)마다 그 시간에 수업하는 교사. 시간 번호가 정해진 분담 수업은 그 번호 시간에만
+    const hourTeachers = new Map<string, Set<string>[]>();
+    const hoursAt = (g: Grade, T: string) => {
+      const k = `${g}|${T}`;
+      if (!hourTeachers.has(k)) hourTeachers.set(k, Array.from({ length: hoursOfTime(g, sem, T) }, () => new Set<string>()));
+      return hourTeachers.get(k)!;
+    };
+    const loose = new Map<string, number>(); // 번호 없는 분담·구획 교사가 그 타임에서 맡은 시간
     for (const u of units) if (u.sem === sem && u.time) {
-      const k = `${u.grade}|${u.time}`;
-      if (!teachersOf.has(k)) teachersOf.set(k, new Set());
+      const hs = hoursAt(u.grade, u.time);
       const t = st.assign[u.key]?.trim();
-      if (t) teachersOf.get(k)!.add(t);
+      if (!t) continue;
+      if (!u.partial) hs.forEach((s) => s.add(t));
+      else if (u.hourIdx) u.hourIdx.forEach((i) => hs[i]?.add(t));
+      else loose.set(`${u.grade}|${u.time}|${t}`, (loose.get(`${u.grade}|${u.time}|${t}`) ?? 0) + u.hours);
     }
     // 구획 교사도 그 타임을 통째로 쓰면(예: 3학점 논술) 그 타임의 교사로 본다
-    const bandHours = new Map<string, number>();
     for (const u of units) if (u.sem === sem && u.band) {
       const t = st.assign[u.key]?.trim();
-      if (t) bandHours.set(`${u.grade}|${u.band}|${t}`, (bandHours.get(`${u.grade}|${u.band}|${t}`) ?? 0) + u.hours);
+      if (t) loose.set(`${u.grade}|${u.band}|${t}`, (loose.get(`${u.grade}|${u.band}|${t}`) ?? 0) + u.hours);
     }
-    for (const [k, h] of bandHours) {
+    for (const [k, h] of loose) {
       const [g, T, t] = k.split("|");
-      if (h >= timeHoursOf(Number(g) as Grade, sem) && teachersOf.has(`${g}|${T}`)) teachersOf.get(`${g}|${T}`)!.add(t);
+      const hs = hourTeachers.get(`${g}|${T}`);
+      if (hs && h >= hs.length) hs.forEach((s) => s.add(t));
     }
-    const timesG = (g: Grade) => [...teachersOf.keys()].filter((k) => k.startsWith(`${g}|`)).sort();
-    const share = (x: string, y: string) => [...teachersOf.get(x)!].some((t) => teachersOf.get(y)!.has(t));
+    type Hour = { time: string; t: Set<string> };
+    const hoursG = (g: Grade): Hour[] => [...hourTeachers].filter(([k]) => k.startsWith(`${g}|`)).sort().flatMap(([k, hs]) => hs.map((t) => ({ time: k, t })));
+    const share = (x: Hour, y: Hour) => [...x.t].some((t) => y.t.has(t));
     for (const b of [1, 2, 3] as Grade[]) {
-      const tb = timesG(b);
-      const hb = timeHoursOf(b, sem);
-      if (!tb.length || tb.length * hb < gradeSlots(st, b, classes[b]).length) continue;
+      const right = hoursG(b);
+      if (!right.length || right.length < gradeSlots(st, b, classes[b]).length) continue;
       for (const a of [1, 2, 3] as Grade[]) {
-        const ta = timesG(a);
-        if (a === b || !ta.length) continue;
-        const left = ta.flatMap((x) => Array(timeHoursOf(a, sem)).fill(x) as string[]);
-        const right = tb.flatMap((y) => Array(hb).fill(y) as string[]);
+        const left = hoursG(a);
+        if (a === b || !left.length) continue;
         const match = new Array<number>(right.length).fill(-1);
         const aug = (i: number, seen: boolean[]): boolean => {
           for (let j = 0; j < right.length; j++)
@@ -359,7 +516,7 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
         let m = 0;
         for (let i = 0; i < left.length; i++) if (aug(i, [])) m++;
         if (m < left.length) {
-          const none = ta.filter((x) => tb.every((y) => share(x, y))).map((x) => x.split("|")[1]);
+          const none = [...new Set(left.filter((x) => right.every((y) => share(x, y))).map((x) => x.time.split("|")[1]))];
           issues.push({
             level: "불가",
             text: `${sem}학기: ${b}학년 타임이 모든 칸을 채워 ${a}학년 타임은 ${b}학년 타임과 같은 칸에만 놓일 수 있는데, 교사가 겹치지 않게 놓을 수 있는 것이 ${left.length}시간 중 ${m}시간뿐${none.length ? ` (${a}학년 ${none.join("·")}타임은 ${b}학년 모든 타임과 교사가 겹침)` : ""}`,
@@ -386,12 +543,15 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
       if (avail.length < h) issues.push({ level: "불가", text: `${who}: 쓸 수 있는 칸 ${avail.length}개 < 필요 ${h}시간` });
       else if (avail.length === h) issues.push({ level: "경고", text: `${who}: 쓸 수 있는 칸 ${avail.length}개 = 필요 ${h}시간(빈칸 없이 꽉 참)` });
       if (lim?.maxPerDay && lim.maxPerDay * days < h) issues.push({ level: "불가", text: `${who}: 하루 최대 ${lim.maxPerDay} × 수업 가능한 날 ${days}일 = ${lim.maxPerDay * days} < 필요 ${h}시간` });
+      const md = st.principles.teacherMaxDay;
+      if (!lim?.maxPerDay && md?.on && md.n && md.n * days < h)
+        issues.push({ level: md.must ? "불가" : "원칙", text: `${who}: 하루 ${md.n}시간 × 수업 가능한 날 ${days}일 = ${md.n * days} < 필요 ${h}시간 → '교사 하루 최대 시간'을 지킬 수 없음` });
 
       // 한 학년의 반 수업은 그 학년 타임이 아닌 칸에만 들어간다(타임 동안 그 학년 반은 모두 이동수업)
       for (const g of [1, 2, 3] as Grade[]) {
         const own = mine.filter((u) => u.grade === g && u.cls && !u.band);
         if (!own.length) continue;
-        const busyByTimes = timesOf(g, sem).length * timeHoursOf(g, sem);
+        const busyByTimes = timesHours(g, sem);
         if (!busyByTimes) continue;
         // 타임이 이 교사의 불가 칸 위에 놓일 수도 있으므로, 빈 칸은 많아야 min(불가 뺀 칸, 전체 칸 − 타임 시간)
         const all = new Set(own.flatMap((u) => usableSlots(st, g, u.cls!, u.subject)));
@@ -409,13 +569,18 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
       }
       for (const [k, us] of perTime) {
         const sum = us.reduce((a, u) => a + u.hours, 0);
-        const cap = timeHoursOf(us[0].grade, sem);
+        const T = us[0].time ?? us[0].band!;
+        const cap = hoursOfTime(us[0].grade, sem, T);
         if (cap && sum > cap) issues.push({ level: "불가", text: `${who}: ${k}에 ${us.map((u) => u.col ?? u.target).join("·")}을 맡아 ${sum}시간 > 타임 ${cap}시간` });
+        // 시간 번호가 정해진 수업끼리 같은 번호면 같은 시간에 두 칸
+        const at = new Map<number, string[]>();
+        for (const u of us) for (const i of u.hourIdx ?? []) at.set(i, [...(at.get(i) ?? []), u.col ?? u.target]);
+        for (const [i, cs] of at) if (cs.length > 1) issues.push({ level: "불가", text: `${who}: ${T}${i + 1} 시간에 ${cs.join("·")} 두 칸 이상을 맡음` });
       }
 
       if (st.principles.teacherClassOnce?.on) {
         const perCls = new Map<string, number>();
-        for (const u of mine.filter((u) => u.cls)) perCls.set(`${u.grade}-${u.cls}`, (perCls.get(`${u.grade}-${u.cls}`) ?? 0) + u.hours);
+        for (const u of mine.filter((u) => u.cls && !notClassVisit(u.subject))) perCls.set(`${u.grade}-${u.cls}`, (perCls.get(`${u.grade}-${u.cls}`) ?? 0) + u.hours);
         for (const [c, hh] of perCls) if (hh > days) issues.push({ level: "원칙", text: `${who}: ${c}반 주 ${hh}시간 > 수업 가능한 날 ${days}일 → '하루 같은 반 한 번'을 지킬 수 없음` });
       }
     }

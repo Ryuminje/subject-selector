@@ -22,6 +22,11 @@ export interface Unit {
   room?: string; // 선택 수업의 교실 = 선택과목 변경 탭 칸 이름 그대로("3-9 (정보실)")
   band?: string; // 구획 수업이 들어가는 타임(A~). 타임 배정 탭의 계산(computeFixedBands)을 그대로 다시 돌려 얻음
   hours: number;
+  /** 분담 수업으로 나뉜 선택 수업: 타임의 몇 시간만 씀(어느 시간인지는 계산기가 그 칸 안에서 고름). timeHours = 그 타임 전체 시수 */
+  partial?: boolean;
+  timeHours?: number;
+  /** 타임 안에서 이 수업이 듣는 시간 번호(0부터, 압핀의 A1·A2 = [0,1]). 있으면 계산이 바꾸지 않음 — 같은 번호끼리 같은 칸 */
+  hourIdx?: number[];
   pin?: string[]; // 꼭 이 칸에 놓을 시간(고정 칸 내용 = 공강·과목 지정). 계산은 이 시간을 움직이지 않음
   note?: string; // "확인 필요" 등 화면 안내
 }
@@ -45,6 +50,16 @@ export interface ExtraSubject {
   classes: number[]; // 대상 반. 비어 있으면 학년 전체 반
 }
 
+/** 선택과목 변경 탭에 없는 타임(예: 3학년 G)을 이 탭에서 만든 것. text 한 줄 = 칸 하나("3-1: 논리학 G1·G2, 스포츠 G3, …") */
+export interface CustomTime {
+  id: string;
+  grade: Grade;
+  sem: Sem;
+  time: string;
+  hours: number;
+  text: string;
+}
+
 export interface FixedSpec {
   kind: "비움" | "창체" | "공강" | "과목";
   label?: string; // 창체 이름(자율·동아리 등)
@@ -56,22 +71,28 @@ export interface TeacherLimit {
   maxPerDay?: number;
 }
 
-export type PrincipleKey = "noTriple" | "teacherClassOnce" | "classSubjectOnce" | "timeOnce" | "amPm" | "noClump";
+export type PrincipleKey = "noTriple" | "teacherMaxDay" | "teacherClassOnce" | "classSubjectOnce" | "timeOnce" | "amPm" | "noClump";
 export interface Principle {
   on: boolean;
   weight: 1 | 2 | 3; // 낮음·보통·높음
+  must?: boolean; // 반드시 지킴(어기면 위반) — canMust 원칙만
+  n?: number; // teacherMaxDay: 하루 최대 시간
+  breakLunch?: boolean; // noTriple: 점심에서 끊어 셈
 }
 
 export interface WeeklyYearState {
   frame: WeeklyFrame;
   classes: Partial<Record<Grade, number>>; // 비어 있으면 자동(명단) 또는 8
-  assign: Record<string, string>; // Unit.key → 교사
+  assign: Record<string, string>; // Unit.key → 교사. 분담 수업은 "김교사 2, 이교사 1"(lib/units.ts parseShares)
+  homeroom: Record<string, string>; // 반 "1-3" → 담임 교사(두 줄 시간표 내보내기의 담임 열)
+  abbr: Record<string, string>; // 과목(또는 창체 이름) → 두 줄 시간표 칸에 적을 줄임말. 없으면 lib/export.ts shortName 기본값
   limits: Record<string, TeacherLimit>;
   principles: Record<PrincipleKey, Principle>;
   /** 교차이수 짝 → 1학기에 짝의 첫 과목을 듣는 반 번호. 없으면 앞쪽 절반 */
   cross: Record<string, number[]>;
   excluded: string[]; // `${grade}|${sem}|${subject}` — 수업 목록에서 뺀 과목
   extraSubjects: ExtraSubject[];
+  customTimes: CustomTime[];
   /** 반("1-3") → 그 반의 고정 칸 전체. 없으면 frame.fixed */
   classFixed: Record<string, string[]>;
   /** 고정 칸에 들어가도 되는 과목 이름(다른 칸에도 들어갈 수 있음) */
@@ -116,13 +137,14 @@ export function fixedAllows(st: FixedSt, grade: Grade, cls: number, s: string, s
 export const specLabel = (sp: FixedSpec) =>
   sp.kind === "창체" ? sp.label?.trim() || "창체" : sp.kind === "공강" ? GONGGANG : sp.kind === "과목" ? sp.subject || "과목 지정" : "고정 칸";
 
-export const PRINCIPLES: { key: PrincipleKey; label: string; hint: string }[] = [
-  { key: "noTriple", label: "교사 3시간 이상 연속 금지", hint: "점심을 사이에 둔 4·5교시도 이어진 것으로 셉니다." },
-  { key: "teacherClassOnce", label: "교사가 하루에 같은 반 두 번 금지", hint: "두 과목을 같은 반에 가르쳐도 하루 한 번만 들어갑니다." },
-  { key: "classSubjectOnce", label: "한 반에 같은 과목은 하루 한 번", hint: "" },
+export const PRINCIPLES: { key: PrincipleKey; label: string; hint: string; canMust?: boolean }[] = [
+  { key: "noTriple", label: "교사 3시간 이상 연속 금지", hint: "" },
+  { key: "teacherMaxDay", label: "교사 하루 최대 시간", hint: "④에서 교사마다 따로 정한 하루 최대는 반드시 지킵니다.", canMust: true },
+  { key: "teacherClassOnce", label: "교사가 하루에 같은 반 두 번 금지", hint: "두 과목을 같은 반에 가르쳐도 하루 한 번만 들어갑니다. 공강·진로는 세지 않습니다." },
+  { key: "classSubjectOnce", label: "한 반에 같은 과목은 하루 한 번", hint: "", canMust: true },
   { key: "timeOnce", label: "같은 타임은 하루 한 번", hint: "선택과목 타임(A~)이 하루에 두 번 나오지 않게 합니다." },
   { key: "amPm", label: "오전·오후 균형", hint: "타임마다 오전·오후를 섞고, 시수가 많은 과목은 오전·오후 모두에 둡니다." },
-  { key: "noClump", label: "요일·교시 몰림 금지", hint: "이동수업 3시간 연속 같은 몰림을 피합니다." },
+  { key: "noClump", label: "요일·교시 몰림 금지", hint: "이동수업 3시간 연속 같은 몰림을 피합니다. 반 수업을 옮길 수 없는 학년(모든 칸이 타임·고정)은 세지 않습니다." },
 ];
 
 export function defaultYearState(): WeeklyYearState {
@@ -131,11 +153,14 @@ export function defaultYearState(): WeeklyYearState {
     frame: { days: ["월", "화", "수", "목", "금"], periods: { 월: 7, 화: 7, 수: 7, 목: 7, 금: 7 }, fixed: [], lunchAfter: 4 },
     classes: {},
     assign: {},
+    homeroom: {},
+    abbr: {},
     limits: {},
-    principles: Object.fromEntries(PRINCIPLES.map((p) => [p.key, { on: true, weight: 2 }])) as Record<PrincipleKey, Principle>,
+    principles: { ...(Object.fromEntries(PRINCIPLES.map((p) => [p.key, { on: true, weight: 2 }])) as Record<PrincipleKey, Principle>), teacherMaxDay: { on: true, weight: 2, n: 4 } },
     cross: {},
     excluded: [],
     extraSubjects: [],
+    customTimes: [],
     classFixed: {},
     fixedSubjects: [],
     fixedSpec: {},
@@ -143,6 +168,15 @@ export function defaultYearState(): WeeklyYearState {
     result: {},
   };
 }
+
+/** 저장된 상태 + 기본값. 원칙은 새로 생긴 원칙(옛 저장 파일에 없음)도 채움 */
+export function withDefaults(y: Partial<WeeklyYearState> | undefined): WeeklyYearState {
+  const d = defaultYearState();
+  return { ...d, ...y, principles: { ...d.principles, ...y?.principles } };
+}
+
+/** 공강·진로는 '교사가 하루에 같은 반 두 번'에서 세지 않음(담임이 자기 반 공강·진로를 맡는 경우가 많음) */
+export const notClassVisit = (subject: string) => subject === GONGGANG || subject.replace(/\s/g, "") === "진로";
 
 export const slotName = (day: string, period: number) => `${day}${period}`;
 

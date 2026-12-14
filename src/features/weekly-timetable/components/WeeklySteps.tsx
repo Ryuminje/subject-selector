@@ -5,9 +5,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
-import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type ExtraSubject, type FixedSpec, type Grade, type Sem, type Unit, type WeeklyFrame } from "../types";
-import { crossGroups, crossKey, defaultFirstHalf, sortForAssign, subjectKey } from "../lib/units";
-import { exportTemplate, importWorkbook } from "../lib/excel";
+import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type CustomTime, type ExtraSubject, type FixedSpec, type Grade, type Sem, type Unit, type WeeklyFrame } from "../types";
+import { crossGroups, crossKey, defaultFirstHalf, hourLabel, parseCustomTime, sortForAssign, subjectKey, unitShares } from "../lib/units";
+import { exportTemplate, importApin, importWorkbook } from "../lib/excel";
 
 const card = "bg-white/90 border border-stone-200 rounded-2xl shadow-sm p-5";
 const chip = (on: boolean) =>
@@ -428,6 +428,8 @@ export function UnitsStep({ api }: { api: WeeklyApi }) {
 
       <ExtraSubjectsCard api={api} grade={grade || 1} onRemove={removeExtra} />
 
+      <CustomTimesCard api={api} grade={grade || 3} sem={sem || 1} />
+
       {groups.length > 0 && grade !== 0 && (
         <div className={card}>
           <h3 className="font-bold text-stone-800 mb-1">교차이수 ({grade}학년)</h3>
@@ -453,6 +455,57 @@ export function UnitsStep({ api }: { api: WeeklyApi }) {
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+/** ② 직접 만든 타임: 선택과목 변경 탭에 없는 타임(예: 3학년 G). 한 줄 = 칸 하나, 과목마다 시간 수 또는 시간 번호 */
+function CustomTimesCard({ api, grade, sem }: { api: WeeklyApi; grade: Grade; sem: Sem }) {
+  const { state, update } = api;
+  const box = "px-2 py-1 border border-stone-300 rounded-lg text-sm bg-white";
+  const set = (id: string, patch: Partial<CustomTime>) => update((s) => ({ ...s, customTimes: s.customTimes.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
+  const add = () => update((s) => ({ ...s, customTimes: [...s.customTimes, { id: `${Date.now()}`, grade, sem, time: "G", hours: 5, text: "" }] }));
+  return (
+    <div className={card}>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
+        <h3 className="font-bold text-stone-800">직접 만든 타임</h3>
+        <button onClick={add} className="px-3 py-1.5 rounded-lg text-sm font-medium bg-amber-500 text-white hover:bg-amber-600">타임 추가</button>
+      </div>
+      <p className="text-sm text-stone-500 mb-3">
+        선택과목 변경 탭에 없는 타임(예: 칸마다 2시간 선택 + 논술·스포츠·미술감상 1시간씩 도는 G타임)을 만듭니다. 한 줄에 칸 하나를 적습니다:{" "}
+        <b className="text-stone-700">3-1: 논리학 G1·G2, 스포츠 G3, 미술감상 G4, 논술 G5</b>. 같은 번호(G1)는 모든 칸이 같은 시간에 듣습니다. 번호 대신 <b className="text-stone-700">논리학 2, 스포츠 1</b>처럼 시간 수만 적으면 어느 시간인지는 계산이 정합니다.
+        엑셀에서 칸·과목 열을 복사해 붙여도 됩니다. 교사는 ③에서 칸·과목마다 정하고, 압핀 시수표를 올리면 저절로 만들어집니다.
+      </p>
+      {state.customTimes.map((c) => {
+        const { cols, errors } = parseCustomTime(c);
+        return (
+          <div key={c.id} className="mb-4 rounded-xl border border-stone-200 p-3">
+            <div className="flex flex-wrap items-end gap-3 mb-2">
+              <label className="text-sm text-stone-700">학년<br />
+                <select className={box} value={c.grade} onChange={(e) => set(c.id, { grade: Number(e.target.value) as Grade })}>
+                  {([1, 2, 3] as Grade[]).map((x) => <option key={x} value={x}>{x}학년</option>)}
+                </select>
+              </label>
+              <label className="text-sm text-stone-700">학기<br />
+                <select className={box} value={c.sem} onChange={(e) => set(c.id, { sem: Number(e.target.value) as Sem })}>
+                  {([1, 2] as Sem[]).map((x) => <option key={x} value={x}>{x}학기</option>)}
+                </select>
+              </label>
+              <label className="text-sm text-stone-700">타임 이름<br /><input className={`${box} w-16`} value={c.time} onChange={(e) => set(c.id, { time: e.target.value.trim() })} /></label>
+              <label className="text-sm text-stone-700">타임 시수<br /><input type="number" min={1} max={10} className={numBox} value={c.hours} onChange={(e) => set(c.id, { hours: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })} /></label>
+              <span className="text-sm text-stone-600">칸 {cols.length}개</span>
+              <button className="ml-auto text-xs text-stone-500 hover:text-rose-700" onClick={() => update((s) => ({ ...s, customTimes: s.customTimes.filter((x) => x.id !== c.id) }))}>지우기</button>
+            </div>
+            <textarea
+              value={c.text} onChange={(e) => set(c.id, { text: e.target.value })} rows={Math.min(12, Math.max(4, c.text.split("\n").length + 1))}
+              placeholder={"3-1: 논리학 G1·G2, 스포츠 G3, 미술감상 G4, 논술 G5\n3-2: 심리학1 G1·G2, 미술감상 G3, 스포츠 G4, 논술 G5"}
+              className={`w-full px-3 py-2 border rounded-lg text-sm font-mono ${errors.length ? "border-rose-400 bg-rose-50/40" : "border-stone-300 bg-white"}`}
+            />
+            {errors.map((x) => <p key={x} className="text-xs text-rose-700 mt-0.5">{x}</p>)}
+          </div>
+        );
+      })}
+      {!state.customTimes.length && <p className="text-sm text-stone-400">아직 없습니다.</p>}
     </div>
   );
 }
@@ -542,6 +595,51 @@ function ExtraSubjectsCard({ api, grade: g0, onRemove }: { api: WeeklyApi; grade
   );
 }
 
+// ③ 담임 — 두 줄 시간표 내보내기의 담임 열에 씀. 엑셀에서 이름 한 열을 붙여 넣으면 1-1부터 차례로 채움
+function HomeroomCard({ api }: { api: WeeklyApi }) {
+  const { state, update, classes } = api;
+  const all = ([1, 2, 3] as Grade[]).flatMap((g) => Array.from({ length: classes[g] }, (_, i) => `${g}-${i + 1}`));
+  const filled = all.filter((c) => state.homeroom[c]?.trim()).length;
+  const setMany = (pairs: [string, string][]) =>
+    update((s) => {
+      const homeroom = { ...s.homeroom };
+      for (const [c, t] of pairs) {
+        if (t.trim()) homeroom[c] = t.trim();
+        else delete homeroom[c];
+      }
+      return { ...s, homeroom };
+    });
+  const onPaste = (e: React.ClipboardEvent, idx: number) => {
+    const lines = e.clipboardData.getData("text").split(/\r?\n/).map((l) => l.split("\t")[0]);
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    if (lines.length < 2) return;
+    e.preventDefault();
+    setMany(lines.map((t, i) => [all[idx + i], t] as [string, string]).filter(([c]) => c));
+  };
+  return (
+    <details className="mb-3 rounded-xl border border-stone-200 bg-stone-50/60">
+      <summary className="px-3 py-2 cursor-pointer text-sm font-semibold text-stone-700">담임 {filled}/{all.length}반 <span className="font-normal text-stone-500">— 두 줄 시간표 엑셀의 담임 열에 씁니다</span></summary>
+      <div className="px-3 pb-3 space-y-2">
+        {([1, 2, 3] as Grade[]).map((g) => (
+          <div key={g} className="flex flex-wrap items-center gap-2">
+            <span className="w-12 text-sm font-semibold text-stone-600">{g}학년</span>
+            {all.filter((c) => c.startsWith(`${g}-`)).map((c) => (
+              <label key={c} className="flex items-center gap-1 text-xs text-stone-600">
+                {c}
+                <input
+                  list="weekly-teachers" value={state.homeroom[c] ?? ""} onPaste={(e) => onPaste(e, all.indexOf(c))}
+                  onChange={(e) => setMany([[c, e.target.value]])}
+                  className="w-20 px-1.5 py-0.5 border border-stone-300 rounded bg-white text-sm"
+                />
+              </label>
+            ))}
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 // ③ 교사 배정 ──────────────────────────────────────────
 export function AssignStep({ api }: { api: WeeklyApi }) {
   const { units, state, update, teachers, workYear } = api;
@@ -558,8 +656,9 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
   );
   const setMany = (pairs: [string, string][]) => update((s) => {
     const assign = { ...s.assign };
+    // 글은 그대로 둔다(타자 중 "김교사 " 뒤 띄어쓰기가 지워지면 "김교사 2"를 칠 수 없음). 읽는 쪽에서 trim
     for (const [k, t] of pairs) {
-      if (t.trim()) assign[k] = t.trim();
+      if (t.trim()) assign[k] = pairs.length > 1 ? t.trim() : t;
       else delete assign[k];
     }
     return { ...s, assign };
@@ -578,10 +677,25 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
     e.target.value = "";
     if (!file) return;
     try {
-      const r = importWorkbook(await file.arrayBuffer(), units, state.frame);
-      update((s) => ({ ...s, assign: { ...s.assign, ...r.assign }, limits: { ...s.limits, ...r.limits } }));
+      const buf = await file.arrayBuffer();
+      const ap = importApin(buf, units, sem || 1, state.customTimes);
+      if (ap && !sem) {
+        setMsg({ ok: "", errs: ["압핀 시수표에는 학기가 적혀 있지 않습니다. 위에서 1학기 또는 2학기를 고른 뒤 다시 올리세요."] });
+        return;
+      }
+      if (ap) {
+        const same = (c: CustomTime) => ap.customTimes.some((x) => x.grade === c.grade && x.sem === c.sem && x.time.trim() === c.time.trim());
+        update((s) => ({ ...s, assign: { ...s.assign, ...ap.assign }, customTimes: [...s.customTimes.filter((c) => !same(c)), ...ap.customTimes] }));
+        setMsg({
+          ok: `압핀 시수표(${sem}학기): 수업 ${Object.keys(ap.assign).length}개에 교사를 넣었습니다.${ap.customTimes.length ? ` 선택과목 변경 탭에 없는 ${ap.customTimes.map((c) => `${c.grade}학년 ${c.time}타임(${c.hours}시간)`).join("·")}을 ② 직접 만든 타임으로 만들었습니다.` : ""}${ap.unmatched.length ? ` 수업을 찾지 못한 줄 ${ap.unmatched.length}건.` : ""}${ap.guessed.length ? ` 이름이 달라 짐작한 것 ${ap.guessed.length}건 — 맞는지 확인하세요.` : ""}`,
+          errs: [...ap.unmatched.map((x) => `수업을 찾지 못함: ${x}`), ...ap.guessed.map((x) => `이름이 달라 짐작함: ${x}`)],
+        });
+        return;
+      }
+      const r = importWorkbook(buf, units, state.frame);
+      update((s) => ({ ...s, assign: { ...s.assign, ...r.assign }, limits: { ...s.limits, ...r.limits }, homeroom: { ...s.homeroom, ...r.homeroom } }));
       setMsg({
-        ok: `교사 ${Object.keys(r.assign).length}줄, 교사 제한 ${Object.keys(r.limits).length}명을 넣었습니다.`,
+        ok: `교사 ${Object.keys(r.assign).length}줄, 교사 제한 ${Object.keys(r.limits).length}명, 담임 ${Object.keys(r.homeroom).length}반을 넣었습니다.`,
         errs: [...r.unmatched.map((x) => `수업을 찾지 못함: ${x}`), ...r.badSlots.map((x) => `불가시간을 읽지 못함: ${x}`)],
       });
     } catch (err) {
@@ -596,7 +710,7 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
         <GradeSemPicker grade={grade} sem={sem} onGrade={setGrade} onSem={setSem} all />
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-stone-600">배정 {assigned}/{units.length}</span>
-          <button onClick={() => exportTemplate(units, state, teachers, `${workYear}학년도 교사 배정 양식.xlsx`)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
+          <button onClick={() => exportTemplate(units, state, teachers, `${workYear}학년도 교사 배정 양식.xlsx`, api.classes)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
             <Download className="w-4 h-4" /> 엑셀 양식 내려받기
           </button>
           <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-amber-600 hover:bg-amber-500 text-white">
@@ -605,7 +719,13 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
           <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={onFile} />
         </div>
       </div>
-      <p className="text-sm text-stone-500 mb-3">교사 칸에 직접 적거나, 엑셀에서 교사 이름 한 열을 복사해 첫 칸에 붙여 넣으면 아래로 이어 채웁니다. 양식을 내려받아 채운 뒤 올려도 됩니다(교사 제한 시트도 함께 읽음).</p>
+      <p className="text-sm text-stone-500 mb-1">교사 칸에 직접 적거나, 엑셀에서 교사 이름 한 열을 복사해 첫 칸에 붙여 넣으면 아래로 이어 채웁니다. 양식을 내려받아 채운 뒤 올려도 됩니다(교사 제한·담임 시트도 함께 읽음).</p>
+      <p className="text-sm text-stone-500 mb-3">
+        한 수업을 여러 교사가 나눠 맡으면 <b className="text-stone-700">김교사 2, 이교사 1</b>처럼 이름 뒤에 띄어 시간을 적습니다. 한 사람은 시간을 빼도 됩니다(남은 시간을 맡음). 선택과목 칸을 나누면 그 타임 안에서 교사마다 몇 시간씩 맡고, 어느 시간인지는 계산이 정합니다.
+        압핀처럼 시간 번호를 정하려면 <b className="text-stone-700">김교사 A1·A2, 이교사 A3·A4</b>로 적습니다 — 같은 번호(A1)는 모든 칸이 같은 시간에 듣습니다.
+      </p>
+      <p className="text-sm text-stone-500 mb-3">압핀 시수표(교사·과목·타임(동시수업명)/반 열)를 그대로 올려도 됩니다. 학기를 고른 뒤 올리면 교사를 넣고, 선택과목 변경 탭에 없는 타임(예: G)은 ② 직접 만든 타임으로 만듭니다.</p>
+      <HomeroomCard api={api} />
       {msg && (
         <div className={`mb-3 rounded-xl border p-3 text-sm ${msg.errs.length ? "border-amber-300 bg-amber-50" : "border-emerald-300 bg-emerald-50"}`}>
           {msg.ok && <p className="text-emerald-800">{msg.ok}</p>}
@@ -655,11 +775,24 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
                     <td className="px-3 py-1 font-mono text-stone-700">{u.target}</td>
                     <td className="px-3 py-1">{u.hours}</td>
                     <td className="px-3 py-1">
-                      <input
-                        list="weekly-teachers" value={state.assign[u.key] ?? ""} onPaste={(e) => onPaste(e, i)}
-                        onChange={(e) => setMany([[u.key, e.target.value]])}
-                        className={`w-full px-2 py-1 border rounded-lg ${state.assign[u.key]?.trim() ? "border-stone-300 bg-white" : "border-rose-200 bg-rose-50/40"}`}
-                      />
+                      {(() => {
+                        const v = state.assign[u.key] ?? "";
+                        const { shares, error } = unitShares(u, v);
+                        return (
+                          <>
+                            <input
+                              list="weekly-teachers" value={v} onPaste={(e) => onPaste(e, i)}
+                              onChange={(e) => setMany([[u.key, e.target.value]])}
+                              className={`w-full px-2 py-1 border rounded-lg ${error ? "border-rose-400 bg-rose-50" : v.trim() ? "border-stone-300 bg-white" : "border-rose-200 bg-rose-50/40"}`}
+                            />
+                            {error ? <p className="text-xs text-rose-700 mt-0.5">{error}</p> : shares.length > 1 ? (
+                              <p className="text-xs text-stone-500 mt-0.5">나눠 맡음: {shares.map((s) => `${s.teacher} ${s.idx ? hourLabel(u.time!, s.idx) : `${s.hours}시간`}`).join(" · ")}</p>
+                            ) : (shares[0]?.idx ?? u.hourIdx) ? (
+                              <p className="text-xs text-stone-500 mt-0.5">시간: {hourLabel(u.time!, (shares[0]?.idx ?? u.hourIdx)!)}</p>
+                            ) : null}
+                          </>
+                        );
+                      })()}
                     </td>
                   </tr>
                 </React.Fragment>
@@ -813,19 +946,34 @@ export function PrinciplesStep({ api }: { api: WeeklyApi }) {
       <ul className="divide-y divide-stone-100">
         {PRINCIPLES.map((p) => {
           const v = state.principles[p.key];
+          const set = (patch: Partial<typeof v>) => update((s) => ({ ...s, principles: { ...s.principles, [p.key]: { ...v, ...patch } } }));
           return (
             <li key={p.key} className="flex flex-wrap items-center gap-3 py-3">
               <label className="flex items-center gap-2 w-72 font-medium text-stone-800">
-                <input type="checkbox" checked={v.on} onChange={(e) => update((s) => ({ ...s, principles: { ...s.principles, [p.key]: { ...v, on: e.target.checked } } }))} />
+                <input type="checkbox" checked={v.on} onChange={(e) => set({ on: e.target.checked })} />
                 {p.label}
+                {p.key === "teacherMaxDay" && (
+                  <input type="number" min={1} max={10} disabled={!v.on} className={`${numBox} disabled:opacity-40`} value={v.n ?? 4} onChange={(e) => set({ n: Math.max(1, Math.min(10, Number(e.target.value) || 4)) })} />
+                )}
               </label>
               <div className="flex gap-1">
                 {([1, 2, 3] as const).map((w) => (
-                  <button key={w} disabled={!v.on} className={`${chip(v.weight === w && v.on)} disabled:opacity-40`} onClick={() => update((s) => ({ ...s, principles: { ...s.principles, [p.key]: { ...v, weight: w } } }))}>
+                  <button key={w} disabled={!v.on} className={`${chip(v.weight === w && v.on && !v.must)} disabled:opacity-40`} onClick={() => set({ weight: w, must: false })}>
                     {["낮음", "보통", "높음"][w - 1]}
                   </button>
                 ))}
+                {p.canMust && (
+                  <button disabled={!v.on} className={`${chip(!!v.must && v.on)} disabled:opacity-40`} onClick={() => set({ must: true })} title="어기면 위반으로 셉니다">
+                    반드시
+                  </button>
+                )}
               </div>
+              {p.key === "noTriple" && (
+                <label className="flex items-center gap-1.5 text-sm text-stone-600">
+                  <input type="checkbox" disabled={!v.on} checked={!!v.breakLunch} onChange={(e) => set({ breakLunch: e.target.checked })} />
+                  점심시간에서 끊어 셈({state.frame.lunchAfter}교시와 {state.frame.lunchAfter + 1}교시는 이어지지 않은 것으로)
+                </label>
+              )}
               {p.hint && <span className="text-xs text-stone-500">{p.hint}</span>}
             </li>
           );
