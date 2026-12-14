@@ -9,7 +9,7 @@ import { solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
 import { buildExport, sheet1Workbook, shortName, timetableWorkbook, twoRowWorkbook } from "./export";
-import { importApin, importWorkbook } from "./excel";
+import { apinRows, importApin, importHoursTable, importWorkbook } from "./excel";
 import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
 import { parseClassInfo } from "../../schedule-helper/lib/utils";
@@ -548,6 +548,101 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   const out3 = solve({ units: mu, st: s3, classes: { 1: 2, 2: 0, 3: 0 } as Record<Grade, number>, seed: 5, iterations: 100_000 });
   assert.equal(out3.hard, 0);
   assert.equal(verify(mu, s3, { 1: 2, 2: 0, 3: 0 } as Record<Grade, number>, out3.slots, out3.times).hard.length, 0);
+}
+
+// 교과별 시수배정표(수기): 교사 블록, 강사, 3학년 A(1)·숫자 칸, 공강·진로는 반마다 한 명
+{
+  const U = (grade: Grade, kind: Unit["kind"], subject: string, target: string, hours: number, x: Partial<Unit> = {}): Unit =>
+    ({ key: `${grade}|2|${subject}|${target}`, grade, sem: 2, kind, subject, category: "", target, hours, ...x });
+  const hu: Unit[] = [
+    U(1, "지정", "국어", "1-1", 4, { cls: 1 }), U(1, "지정", "국어", "1-2", 4, { cls: 2 }),
+    U(1, "공강", GONGGANG, "1-1", 1, { cls: 1 }), U(1, "공강", GONGGANG, "1-2", 1, { cls: 2 }),
+    U(1, "지정", "진로", "1-1", 1, { cls: 1 }), U(1, "지정", "진로", "1-2", 1, { cls: 2 }),
+    U(3, "선택", "화법과 언어", "A·3-1", 4, { time: "A", col: "3-1" }),
+    U(3, "선택", "논술", "G·3-3", 1, { time: "G", col: "3-3" }),
+  ];
+  const book = (rows: unknown[][]) => {
+    const w = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(w, XLSX.utils.aoa_to_sheet(rows), "국어");
+    return XLSX.write(w, { type: "array", bookType: "xlsx" });
+  };
+  const hr = importHoursTable(book([
+    ["", "교과 요청사항: 4시간*2반=8"],
+    ["", "과목명", "1학년", "", "소계", "3학년", "", "", "소계", "총계"],
+    ["", "", 1, 2, "", "A(1)", "B(2)", 3, "", ""],
+    ["국어1", "국어", 4, 2, 6, "", "", "", "", 7],
+    ["갑", "공강", 1, "", 1, "", "", "", "", ""],
+    ["(을)", "국어", "", 2, 2, "", "", "", "", 6], // 총계 6 ≠ 칸 5
+    ["", "화법과언어", "", "", "", 2, "", "", 2, ""],
+    ["", "공강시간", 1, "", 1, "", "", "", "", ""], // 1-1에 갑과 겹침
+    ["미술 (병)", "화법과 언어", "", "", "", 2, "", "", 2, 6],
+    ["", "논술(3)", "", "", "", "", "", 1, 1, ""], // 3학년 숫자 칸 → G타임 3-3 칸
+    ["", "진로활동", 1, "", 1, "", "", "", "", ""],
+    ["", "공강", "", "", 1, "", "", "", "", ""], // 소계 칸에만 → 반 모름
+    ["", "진로(정훈)", "", 1, 1, "", "", "", "", ""], // 강사
+  ]), hu, 2)!;
+  assert.ok(hr);
+  assert.equal(hr.assign["1|2|국어|1-1"], "갑");
+  assert.equal(hr.assign["1|2|국어|1-2"], "갑 2, 을 2");
+  assert.equal(hr.assign["3|2|화법과 언어|A·3-1"], "을 2, 병 2");
+  assert.equal(hr.assign["3|2|논술|G·3-3"], "병");
+  assert.equal(hr.assign["1|2|진로|1-1"], "병");
+  assert.equal(hr.assign["1|2|진로|1-2"], "정훈");
+  assert.equal(hr.assign["1|2|공강|1-1"], undefined); // 둘이 적혀 넣지 않음
+  assert.deepEqual(hr.gaps.map((g) => `${g.grade}${g.kind} 겹침:${g.conflicts.map((c) => c.target + "=" + c.claims.map((x) => x.teacher).join("+"))} 빔:${g.holes.map((h) => h.target)} 모름:${g.unknown.map((x) => x.teacher)}`),
+    ["1공강 겹침:1-1=갑+을 빔:1-2 모름:병"]);
+  assert.deepEqual(hr.gaps[0].claimed, { 갑: 1, 을: 1, 병: 1 });
+  assert.ok(hr.checks.some((c) => c.includes("을: 칸에 적힌 시간 5 ≠ 총계 6")), JSON.stringify(hr.checks));
+  assert.equal(hr.checks.length, 1, JSON.stringify(hr.checks));
+  assert.equal(hr.unmatched.length, 0, JSON.stringify(hr.unmatched));
+  assert.equal(importHoursTable(book([["교사", "과목", "타임(동시수업명)/반"]]), hu, 2), null); // 시수배정표 아님
+  // ⑤ 점검: 공강·진로가 한 반에 두 명이면 경고, 진로 교사 없는 반 경고
+  const pst: WeeklyYearState = { ...defaultYearState(), assign: { "1|2|공강|1-1": "갑 1, 을 1", "1|2|진로|1-1": "병" } };
+  const two = hu.filter((u) => u.grade === 1).map((u) => (u.key === "1|2|공강|1-1" ? { ...u, hours: 2 } : u));
+  const sp = splitUnits(two, pst.assign);
+  const pi = precheck(sp.units, { ...pst, assign: sp.assign }, { 1: 2, 2: 0, 3: 0 });
+  assert.ok(pi.some((i) => i.text.includes("공강 교사가 두 명 이상인 반 1-1")), JSON.stringify(pi));
+  assert.ok(pi.some((i) => i.text.includes("진로 교사 없는 반 1-2")), JSON.stringify(pi));
+}
+
+
+// 압핀 시수표 내려받기: 올리기(importApin)로 다시 읽으면 교사 배정이 그대로
+{
+  const U = (grade: Grade, kind: Unit["kind"], subject: string, target: string, hours: number, x: Partial<Unit> = {}): Unit =>
+    ({ key: `${grade}|1|${subject}|${target}`, grade, sem: 1, kind, subject, category: x.category ?? "", target, hours, ...x });
+  const au: Unit[] = [
+    U(1, "지정", "국어", "1-1", 4, { cls: 1, category: "국어" }), U(1, "지정", "국어", "1-2", 4, { cls: 2, category: "국어" }),
+    U(1, "공강", GONGGANG, "1-1", 1, { cls: 1 }),
+    U(3, "선택", "화법과 언어", "A·3-2", 4, { time: "A", col: "3-2", category: "국어" }),
+    U(3, "선택", "화법과 언어", "A·3-1", 4, { time: "A", col: "3-1", category: "국어" }),
+    U(3, "선택", "기하", "A·3-3", 4, { time: "A", col: "3-3", category: "수학" }),
+    U(3, "선택", "논술", "G·3-3", 1, { time: "G", col: "3-3", hourIdx: [4], timeHours: 5 }),
+    U(2, "지정", "수학", "2-1", 3, { cls: 1 }), // 교사 없음
+  ];
+  const as: Record<string, string> = {
+    [au[0].key]: "갑", [au[1].key]: "갑 2, 을 2", [au[2].key]: "갑",
+    [au[3].key]: "을 A1·A2, 정 A3·A4", [au[4].key]: "을 2, 병 2", [au[5].key]: "병", [au[6].key]: "병",
+  };
+  const r = apinRows(au, as, 1, { 1: 2, 2: 1, 3: 3 });
+  assert.deepEqual(r.aoa[1].slice(0, 3), ["교사", "과목", "타임(동시수업명)/반"]);
+  assert.deepEqual(r.aoa[0].slice(3, 9), [1, "", 2, 3, "", ""]); // 학년은 첫 반 열에만
+  assert.deepEqual(r.noTeacher, ["2학년 수학 2-1"]);
+  assert.deepEqual(r.numbered, ["3학년 화법과 언어 A·3-1"]);
+  assert.equal(r.aoa.at(-1)!.at(-1), 4 + 4 + 1 + 4 + 4 + 4 + 1); // 계 = 교사가 있는 수업 시수 합
+  assert.deepEqual(r.aoa.slice(2, -1).map((x) => x[0]), ["갑", "갑", "을", "을", "을", "을", "을", "정", "정", "병", "병", "병", "병"]); // 시수가 가장 많은 교과(군) 순(병은 수학), 같은 과목·묶음은 한 줄
+  assert.equal(r.aoa[2][1], GONGGANG);
+  const w = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(w, XLSX.utils.aoa_to_sheet(r.aoa), "교사별 시수표");
+  const back = importApin(XLSX.write(w, { type: "array", bookType: "xlsx" }), au, 1, [])!;
+  const norm = (t = "") => t.split(",").map((x) => x.trim()).sort().join(", ");
+  assert.equal(back.assign[au[0].key], "갑");
+  assert.equal(norm(back.assign[au[1].key]), "갑 2, 을 2");
+  assert.equal(norm(back.assign[au[3].key]), "을 A1·A2, 정 A3·A4");
+  assert.equal(norm(back.assign[au[4].key]), "병 A1·A2, 을 A3·A4"); // 을은 A·3-2에서 A1·A2를 쓰므로 A3·A4
+  assert.equal(back.assign[au[5].key], "병");
+  assert.equal(back.assign[au[6].key], "병"); // G5 한 시간을 혼자 맡음
+  assert.deepEqual(back.guessed, []);
+  assert.equal(back.unmatched.length, 1); // 공강 줄은 올리기에서 넣지 않음
 }
 
 console.log("selfcheck ok —", units.length, "units");

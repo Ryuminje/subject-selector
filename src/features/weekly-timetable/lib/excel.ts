@@ -3,7 +3,7 @@
 
 import * as XLSX from "xlsx-js-style";
 import { parseSlots, type CustomTime, type Grade, type Sem, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
-import { hourLabel, sortForAssign, unitKey } from "./units";
+import { hourLabel, sortForAssign, teacherOrder, unitKey, unitShares } from "./units";
 
 const thin = { style: "thin", color: { rgb: "A8A29E" } };
 const border = { top: thin, bottom: thin, left: thin, right: thin };
@@ -245,4 +245,309 @@ export function importApin(buf: ArrayBuffer, units: Unit[], sem: Sem, customTime
     assign[key] = ts.length === 1 && ts[0][1].hours === hours ? ts[0][0] : ts.map(([t, e]) => text(t, e)).join(", ");
   }
   return { assign, customTimes: made, guessed: [...guessed], unmatched };
+}
+
+// ── 압핀 시수표 내려받기 ──
+// 올리기(importApin)가 읽는 모양 그대로: 1행 "학년(계열)"·학년 번호, 2행 교사 | 과목 | 타임(동시수업명)/반 | 반 번호… | 계, 맨 끝 "계" 줄.
+// 반 수업은 묶음 칸이 비고, 타임 수업은 혼자 맡으면 "A", 나눠 맡으면 시간마다 "A1"·"A2" 한 줄씩(압핀 예시 파일과 같음).
+
+export interface ApinRows {
+  aoa: (string | number)[][];
+  noTeacher: string[]; // 교사가 비었거나 교사 칸을 읽지 못해 빠진 수업
+  numbered: string[]; // 번호 없이 시간으로 나눈 것에 번호를 붙인 수업
+}
+
+export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem, classes: Record<Grade, number>): ApinRows {
+  const us = units.filter((u) => u.sem === sem);
+  const nCols = { ...classes };
+  const rows = new Map<string, { teacher: string; subject: string; label: string; cells: Map<string, number>; order: number }>();
+  const add = (teacher: string, subject: string, label: string, g: Grade, k: number, h: number, order: number) => {
+    const key = `${teacher}|${subject}|${label}`;
+    const r = rows.get(key) ?? { teacher, subject, label, cells: new Map<string, number>(), order };
+    rows.set(key, r);
+    r.cells.set(`${g}-${k}`, (r.cells.get(`${g}-${k}`) ?? 0) + h);
+    nCols[g] = Math.max(nCols[g], k);
+  };
+  const noTeacher: string[] = [];
+  const numbered: string[] = [];
+  const pseudo: Unit[] = []; // 교사 정렬용(교사마다 나눈 수업)
+  const teacherOfKey = new Map<string, string>();
+  const used = new Map<string, Set<number>>(); // 교사|학년|타임 → 이미 쓴 시간 번호(같은 시간 겹침 피하기)
+  us.forEach((u, order) => {
+    const name = `${u.grade}학년 ${u.subject} ${u.target}`;
+    const { shares, error } = unitShares(u, assign[u.key]?.trim() ?? "");
+    if (error || !shares.length) return void noTeacher.push(name);
+    for (const s of shares) {
+      const k = `${u.key}#${s.teacher}`;
+      pseudo.push({ ...u, key: k, hours: s.hours });
+      teacherOfKey.set(k, s.teacher);
+    }
+    const k = Number((u.col ?? "").split("-")[1] ?? u.cls);
+    if (!u.time) {
+      if (u.cls) for (const s of shares) add(s.teacher, u.subject, "", u.grade, u.cls, s.hours, order);
+      else noTeacher.push(name);
+      return;
+    }
+    if (!(k >= 1)) return void noTeacher.push(name);
+    const T = u.time;
+    const one = shares.length === 1 && !shares[0].idx;
+    if (one && !u.hourIdx) return void add(shares[0].teacher, u.subject, T, u.grade, k, shares[0].hours, order);
+    const allowed = u.hourIdx ?? Array.from({ length: u.timeHours ?? u.hours }, (_, i) => i);
+    const taken = new Set(shares.flatMap((s) => s.idx ?? []));
+    for (const s of shares) {
+      let idx = s.idx ?? (one ? u.hourIdx : undefined);
+      if (!idx) {
+        // ponytail: 앞에서부터 빈 번호를 붙임(그 교사가 같은 타임에 이미 쓴 번호는 피함). 실제 시간은 압핀이 정함
+        const mine = used.get(`${s.teacher}|${u.grade}|${T}`) ?? new Set<number>();
+        const free = allowed.filter((i) => !taken.has(i));
+        idx = [...free.filter((i) => !mine.has(i)), ...free.filter((i) => mine.has(i))].slice(0, s.hours);
+        idx.forEach((i) => taken.add(i));
+        if (!numbered.includes(name)) numbered.push(name);
+      }
+      const mk = `${s.teacher}|${u.grade}|${T}`;
+      used.set(mk, new Set([...(used.get(mk) ?? []), ...idx]));
+      for (const i of idx) add(s.teacher, u.subject, `${T}${i + 1}`, u.grade, k, 1, order);
+    }
+  });
+
+  const grades = ([1, 2, 3] as Grade[]).filter((g) => nCols[g] > 0);
+  const cols = grades.flatMap((g) => Array.from({ length: nCols[g] }, (_, i) => `${g}-${i + 1}`));
+  const gradeRow: (string | number)[] = ["시수표", "", "학년(계열)", ...cols.map((c) => (c.endsWith("-1") ? Number(c[0]) : "")), ""];
+  const head: (string | number)[] = ["교사", "과목", "타임(동시수업명)/반", ...cols.map((c) => Number(c.split("-")[1])), "계"];
+  const byOrder = teacherOrder(pseudo, (u) => teacherOfKey.get(u.key) ?? "");
+  const rank = (r: { subject: string }) => (r.subject === "공강" ? 0 : r.subject === "진로" ? 1 : 2);
+  const body = [...rows.values()]
+    .sort((a, b) => byOrder(a.teacher, b.teacher) || rank(a) - rank(b) || a.order - b.order || a.label.localeCompare(b.label, "ko", { numeric: true }))
+    .map((r) => {
+      const hs = cols.map((c) => r.cells.get(c) ?? 0);
+      return [r.teacher, r.subject, r.label, ...hs.map((h) => h || ""), hs.reduce((a, b) => a + b, 0)];
+    });
+  const sums = cols.map((_, i) => body.reduce((a, r) => a + (Number(r[3 + i]) || 0), 0));
+  const total: (string | number)[] = ["계", "", "", ...sums, sums.reduce((a, b) => a + b, 0)];
+  return { aoa: [gradeRow, head, ...body, total], noTeacher, numbered };
+}
+
+export function exportApin(rows: ApinRows, fileName: string) {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows.aoa), "교사별 시수표");
+  XLSX.writeFile(wb, fileName);
+}
+
+// ── 교과별 시수배정표(수기) 올리기 ──
+// 시트 = 교과. 머리글 두 줄: "과목명 | 1학년 … 소계 | 2학년 … | 3학년 … | 총계" / 칸 이름(1~8반, A~D타임, 3학년 "A(1)"·"1(G)"·숫자).
+// 교사 블록: 총계 칸에 숫자가 있는 줄에서 시작. A열 = 교사 코드(국어1)·이름("미술 (이름)"이면 괄호 안). 과목 칸이 "과목(이름)"이면 그 사람 수업(강사).
+// 3학년 "A(1)" 칸: 과목이면 A타임, 공강·진로면 3-1반. 3학년 숫자 칸: 그 반 반 수업이 없으면 G타임 그 반 칸.
+// 공강·진로는 반마다 교사 한 명이어야 하므로, 한 반에 둘 이상이 적혔거나 반을 알 수 없으면 넣지 않고 gaps 로 돌려준다.
+
+/** 반마다 교사 한 명이어야 하는 수업(공강·진로)의 이름. 아니면 "" */
+export const gapKind = (subject: string): "" | "공강" | "진로" => {
+  const s = subject.replace(/\s/g, "");
+  return /^공강(시간)?$/.test(s) ? "공강" : /^진로(활동)?$/.test(s) ? "진로" : "";
+};
+
+export interface GapClaim { teacher: string; hours: number; where: string } // where = "사회 33행"
+export interface GapReport {
+  grade: Grade;
+  kind: "공강" | "진로";
+  conflicts: { key: string; target: string; claims: GapClaim[] }[]; // 한 반에 둘 이상 적힘 → 넣지 않음
+  holes: { key: string; target: string }[]; // 아무도 적히지 않은 반
+  unknown: GapClaim[]; // 반을 알 수 없음(학년 칸·소계 칸에만 적힘)
+  claimed: Record<string, number>; // 이 학년·이 수업을 적은 교사마다 적은 시간 합(고르기 후보)
+}
+export interface HoursResult {
+  assign: Record<string, string>;
+  guessed: string[];
+  unmatched: string[];
+  checks: string[]; // 총계와 칸 합이 다름, 읽지 못한 칸, 시간 합이 수업과 다름 등
+  gaps: GapReport[];
+}
+
+/** 시수배정표가 아니면 null. units = 나누기 전 수업 목록(공강 수업 포함) */
+export function importHoursTable(buf: ArrayBuffer, units: Unit[], sem: Sem): HoursResult | null {
+  const wb = XLSX.read(buf, { type: "array" });
+  const s = (v: unknown) => String(v ?? "").trim();
+  const isHead = (r: unknown[]) => s(r[2]) === "1학년" && s(r[1]).replace(/\s/g, "") === "과목명";
+  if (!wb.SheetNames.some((n) => rowsOf(wb.Sheets[n]).some(isHead))) return null;
+
+  const us = units.filter((u) => u.sem === sem);
+  const checks: string[] = [];
+  const unmatched: string[] = [];
+  const guessed = new Set<string>();
+  const parts = new Map<string, { teacher: string; hours: number }[]>();
+  const gapClaims = new Map<string, GapClaim[]>(); // 공강·진로 수업 key → 적은 사람들
+  const gapUnknown = new Map<string, GapClaim[]>(); // `${grade}|${kind}`
+  const claimed = new Map<string, Record<string, number>>();
+  const pname = (v: string) => (/\(([가-힣]{1,5})\)/.exec(v)?.[1] ?? v).trim();
+  const claim = (g: Grade, kind: string, teacher: string, hours: number) => {
+    const c = claimed.get(`${g}|${kind}`) ?? {};
+    c[teacher] = (c[teacher] ?? 0) + hours;
+    claimed.set(`${g}|${kind}`, c);
+  };
+  const unknownGap = (g: Grade, kind: string, c: GapClaim) => gapUnknown.set(`${g}|${kind}`, [...(gapUnknown.get(`${g}|${kind}`) ?? []), c]);
+
+  type Cell = { who: string; subject: string; g: Grade; token: string; pos: number; hours: number; where: string; sub?: boolean };
+  type Block = { codeName: string; name: string; total: number; sum: number; where: string; cells: Cell[] };
+  const blocks: Block[] = [];
+
+  // 1) 읽기: 블록마다 칸을 모은다(이름 줄이 코드 줄 아래에 오므로 교사 이름은 블록이 끝난 뒤 정함)
+  for (const sheet of wb.SheetNames) {
+    const rows = rowsOf(wb.Sheets[sheet]);
+    let cols: { c: number; g: Grade; token: string; pos: number }[] = [];
+    let subCols: { c: number; g: Grade }[] = [];
+    let totalCol = -1;
+    let block: Block | null = null;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (isHead(r)) {
+        const H2 = rows[i + 1] ?? [];
+        cols = [];
+        subCols = [];
+        totalCol = -1;
+        let g = 0;
+        for (let c = 2; c < r.length; c++) {
+          const m = /^(\d)학년$/.exec(s(r[c]));
+          if (m) g = Number(m[1]);
+          if (s(r[c]) === "총계") { totalCol = c; break; }
+          if (!(g >= 1 && g <= 3)) continue;
+          if (s(r[c]) === "소계") subCols.push({ c, g: g as Grade });
+          else if (s(H2[c])) cols.push({ c, g: g as Grade, token: s(H2[c]).replace(/\s/g, ""), pos: cols.filter((x) => x.g === g).length + 1 });
+        }
+        block = null;
+        i++;
+        continue;
+      }
+      if (totalCol < 0) continue;
+      const tot = s(r[totalCol]);
+      if (/^\d+/.test(tot)) {
+        if (!/^\d+$/.test(tot)) checks.push(`${sheet} ${i + 1}행: 총계 칸에 "${tot.replace(/\s+/g, " ")}" — 앞 숫자만 읽음`);
+        block = { codeName: "", name: "", total: parseInt(tot, 10), sum: 0, where: `${sheet} ${i + 1}행`, cells: [] };
+        blocks.push(block);
+      }
+      if (!block) continue;
+      const a = s(r[0]);
+      if (a && /\d$/.test(a)) block.codeName ||= a;
+      else if (a) block.name ||= pname(a);
+      let subject = s(r[1]);
+      let who = "";
+      const mw = /^(.*?)\s*\(([가-힣]{2,5})\)$/.exec(subject);
+      if (mw) [subject, who] = [mw[1], mw[2]];
+      subject = subject.replace(/\s*\(\d\)$/, "").trim();
+      if (!subject) continue;
+      const where = `${sheet} ${i + 1}행`;
+      const grades = new Set<Grade>();
+      for (const col of cols) {
+        const v = s(r[col.c]);
+        if (!v) continue;
+        const m1 = /^(\d+)\s*\((\d)-(\d+)\)$/.exec(v); // "1(3-9)": 그 반에 1시간
+        if (!/^\d+$/.test(v) && !m1) { checks.push(`${where}: 숫자가 아닌 칸 "${v}" — 건너뜀`); continue; }
+        const cell: Cell = m1
+          ? { who, subject, g: Number(m1[2]) as Grade, token: m1[3], pos: 0, hours: Number(m1[1]), where }
+          : { who, subject, g: col.g, token: col.token, pos: col.pos, hours: Number(v), where };
+        if (!(cell.hours > 0)) continue;
+        block.sum += cell.hours;
+        grades.add(cell.g);
+        block.cells.push(cell);
+      }
+      // 공강·진로가 소계 칸에만 적힘 → 반 모름
+      if (gapKind(subject))
+        for (const sc of subCols) {
+          const v = Number(s(r[sc.c]));
+          if (v > 0 && !grades.has(sc.g)) {
+            block.sum += v;
+            block.cells.push({ who, subject, g: sc.g, token: "소계", pos: 0, hours: v, where, sub: true });
+          }
+        }
+    }
+  }
+
+  // 2) 칸 → 수업
+  const place = (teacher: string, c: Cell) => {
+    const { subject, g, token, hours, where } = c;
+    const gk = gapKind(subject);
+    let cls: number | undefined;
+    let time: string | undefined;
+    let m: RegExpExecArray | null;
+    if (c.sub) cls = undefined;
+    else if (/^\d+$/.test(token)) cls = Number(token);
+    else if ((m = /^(\d+)\(([A-Z])\)$/.exec(token))) [cls, time] = [Number(m[1]), m[2]]; // 1(G)
+    else if ((m = /^([A-Z])(?:\((\d+)\))?$/.exec(token))) [time, cls] = [m[1], m[2] ? Number(m[2]) : g === 3 ? c.pos : undefined];
+    else { checks.push(`${where}: 칸 이름 "${token}"을 읽지 못함`); return; }
+
+    if (gk) {
+      claim(g, gk, teacher, hours);
+      if (cls === undefined) { unknownGap(g, gk, { teacher, hours, where: `${where} (${g}학년 ${token} 칸)` }); return; }
+      const u = gk === "공강"
+        ? us.find((x) => x.kind === "공강" && x.grade === g && x.cls === cls)
+        : us.find((x) => x.grade === g && x.cls === cls && !x.time && gapKind(x.subject) === "진로");
+      if (!u) { unmatched.push(`${g}-${cls} ${subject} (${teacher}) — ${gk === "공강" ? "① 고정 칸에 공강 칸이 없음" : "그 반에 진로 수업이 없음"}`); return; }
+      gapClaims.set(u.key, [...(gapClaims.get(u.key) ?? []), { teacher, hours, where }]);
+      return;
+    }
+    // 반 수업. 3학년 숫자 칸은 그 반 반 수업이 없으면 G타임 그 반 칸
+    if (cls !== undefined && (!time || /^\d+$/.test(token))) {
+      const { u, guessed: gu } = pickByName(subject, us.filter((x) => x.grade === g && x.cls === cls && !x.time && x.kind !== "공강"));
+      if (u) {
+        if (gu) guessed.add(`${g}학년 ${subject} → ${u.subject}`);
+        parts.set(u.key, [...(parts.get(u.key) ?? []), { teacher, hours }]);
+        return;
+      }
+      if (g !== 3) { unmatched.push(`${g}-${cls} ${subject} (${teacher})`); return; }
+      time = "G";
+    }
+    // 타임 수업: 칸(반)이 적힌 경우(1(G), 3학년 숫자) 그 칸만, 아니면 그 타임의 같은 과목
+    const inTime = us.filter((x) => x.grade === g && x.time === time);
+    if (!inTime.length) { unmatched.push(`${g}학년 ${time}타임 ${subject} (${teacher}) — ${time}타임 수업이 없음${time === "G" ? "(② 직접 만든 타임 확인)" : ""}`); return; }
+    const pinned = /^\d/.test(token) && cls !== undefined;
+    const pool = pinned ? inTime.filter((x) => x.col === `${g}-${cls}`) : inTime;
+    const { u, guessed: gu } = pickByName(subject, pool);
+    if (!u) {
+      const many = pool.filter((x) => nameKey(x.subject) === nameKey(subject));
+      unmatched.push(many.length > 1
+        ? `${g}학년 ${time}타임 ${subject} ${hours}시간 (${teacher}) — 같은 과목 칸이 ${many.length}개(${many.map((x) => x.col).join("·")})라 어느 칸인지 모름, ③에서 직접 적으세요`
+        : `${g}학년 ${time}타임${pinned ? ` ${g}-${cls}칸` : ""} ${subject} (${teacher})`);
+      return;
+    }
+    if (gu) guessed.add(`${g}학년 ${time}타임 ${subject} → ${u.subject}`);
+    parts.set(u.key, [...(parts.get(u.key) ?? []), { teacher, hours }]);
+  };
+  for (const b of blocks) {
+    const name = b.name || b.codeName || b.where;
+    if (b.sum !== b.total) checks.push(`${b.where} ${name}: 칸에 적힌 시간 ${b.sum} ≠ 총계 ${b.total}`);
+    for (const c of b.cells) place(c.who || name, c);
+  }
+
+  // 3) 교사 칸 글: 한 명이면 이름, 여럿이면 "김교사 2, 이교사 1"
+  const assign: Record<string, string> = {};
+  const byKey = new Map(us.map((u) => [u.key, u]));
+  for (const [key, list] of parts) {
+    const u = byKey.get(key)!;
+    const by = new Map<string, number>();
+    for (const p of list) by.set(p.teacher, (by.get(p.teacher) ?? 0) + p.hours);
+    const sum = [...by.values()].reduce((a, b) => a + b, 0);
+    if (sum !== u.hours) checks.push(`${u.target} ${u.subject}: 배정표 ${sum}시간 ≠ 수업 ${u.hours}시간`);
+    assign[key] = by.size === 1 && sum === u.hours ? [...by.keys()][0] : [...by].map(([t, h]) => `${t} ${h}`).join(", ");
+  }
+
+  // 4) 공강·진로: 반마다 한 명. 둘 이상이거나 비면 넣지 않고 알림
+  const gaps: GapReport[] = [];
+  for (const g of [1, 2, 3] as Grade[])
+    for (const kind of ["공강", "진로"] as const) {
+      const gu = us.filter((x) => x.grade === g && (kind === "공강" ? x.kind === "공강" : !!x.cls && !x.time && gapKind(x.subject) === "진로"));
+      const conflicts: GapReport["conflicts"] = [];
+      const holes: GapReport["holes"] = [];
+      for (const u of gu) {
+        const cl = gapClaims.get(u.key) ?? [];
+        const names = new Set(cl.map((c) => c.teacher));
+        if (names.size === 1) {
+          assign[u.key] = cl[0].teacher;
+          const h = cl.reduce((a, c) => a + c.hours, 0);
+          if (h !== u.hours) checks.push(`${u.target} ${u.subject}: 배정표 ${h}시간 ≠ 수업 ${u.hours}시간`);
+        } else if (names.size > 1) conflicts.push({ key: u.key, target: u.target, claims: cl });
+        else holes.push({ key: u.key, target: u.target });
+      }
+      const unknown = gapUnknown.get(`${g}|${kind}`) ?? [];
+      if (conflicts.length || unknown.length || (holes.length && claimed.has(`${g}|${kind}`)))
+        gaps.push({ grade: g, kind, conflicts, holes, unknown, claimed: claimed.get(`${g}|${kind}`) ?? {} });
+    }
+  return { assign, guessed: [...guessed], unmatched, checks, gaps };
 }

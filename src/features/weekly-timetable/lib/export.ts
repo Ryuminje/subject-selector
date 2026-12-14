@@ -4,6 +4,7 @@
 
 import * as XLSX from "xlsx-js-style";
 import { fixedOf, frameSlots, specLabel, specOf, type Grade, type Placement, type Sem, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
+import { teacherOrder } from "./units";
 
 type St = Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "assign"> & Partial<Pick<WeeklyYearState, "abbr" | "homeroom">>;
 /** 한 칸에 적을 것: 위 칸(굵게)·아래 칸 */
@@ -97,27 +98,16 @@ export function buildExport(units: Unit[], st: St, res: Pick<Placement, "slots" 
   // 두 줄 시간표: 과목 줄 = 줄임말, 반 줄 = 반(선택은 칸 "2-2")
   const abbr = st.abbr ?? {};
   const twoRow: Tables = {};
-  const catRank = new Map<string, number>();
-  const catHours = new Map<string, Map<string, number>>(); // 교사 → 교과(군) → 시수
   const names = new Map<string, { name: string; sel: boolean; def: string }>();
   for (const u of units) {
-    if (u.category && !catRank.has(u.category)) catRank.set(u.category, catRank.size);
     const n = names.get(u.subject) ?? { name: u.subject, sel: false, def: u.subject };
     if (u.kind === "선택") names.set(u.subject, { ...n, sel: true, def: shortName({ ...u, time: "" }) });
     else names.set(u.subject, n);
     const t = teacherOf(u);
     if (!t) continue;
     for (const s of res.slots[u.key] ?? []) add(twoRow, t, s, { top: shortName(u, abbr), bottom: u.kind === "선택" ? (u.col ?? u.target) : u.target });
-    if (u.category) {
-      const m = catHours.get(t) ?? new Map<string, number>();
-      catHours.set(t, m.set(u.category, (m.get(u.category) ?? 0) + u.hours));
-    }
   }
-  const rankOf = (t: string) => {
-    const main = [...(catHours.get(t) ?? [])].sort((a, b) => b[1] - a[1])[0]?.[0];
-    return main ? catRank.get(main)! : 1e6;
-  };
-  const teachers = Object.keys(twoRow).sort((a, b) => rankOf(a) - rankOf(b) || sortKo(a, b));
+  const teachers = Object.keys(twoRow).sort(teacherOrder(units, teacherOf));
   const common = new Map<string, string>();
   const allCls = ([1, 2, 3] as Grade[]).flatMap((g) => Array.from({ length: classes[g] ?? 0 }, (_, i) => [g, i + 1] as const));
   if (allCls.length)

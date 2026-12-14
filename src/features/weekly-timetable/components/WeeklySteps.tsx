@@ -7,7 +7,7 @@ import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
 import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type CustomTime, type ExtraSubject, type FixedSpec, type Grade, type Sem, type Unit, type WeeklyFrame } from "../types";
 import { crossGroups, crossKey, defaultFirstHalf, hourLabel, parseCustomTime, sortForAssign, subjectKey, unitShares } from "../lib/units";
-import { exportTemplate, importApin, importWorkbook } from "../lib/excel";
+import { apinRows, exportApin, exportTemplate, importApin, importHoursTable, importWorkbook, gapKind, type GapReport } from "../lib/excel";
 
 const card = "bg-white/90 border border-stone-200 rounded-2xl shadow-sm p-5";
 const chip = (on: boolean) =>
@@ -648,6 +648,7 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
   const [q, setQ] = useState("");
   const [onlyEmpty, setOnlyEmpty] = useState(false);
   const [msg, setMsg] = useState<{ ok: string; errs: string[] } | null>(null);
+  const [gaps, setGaps] = useState<{ sem: Sem; list: GapReport[] }>({ sem: 1, list: [] });
   const fileRef = useRef<HTMLInputElement>(null);
 
   const ordered = useMemo(() => sortForAssign(units), [units]);
@@ -692,6 +693,21 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
         });
         return;
       }
+      const hr = importHoursTable(buf, units, sem || 1);
+      if (hr && !sem) {
+        setMsg({ ok: "", errs: ["시수배정표에는 학기가 적혀 있지 않습니다. 위에서 1학기 또는 2학기를 고른 뒤 다시 올리세요."] });
+        return;
+      }
+      if (hr) {
+        update((s) => ({ ...s, assign: { ...s.assign, ...hr.assign } }));
+        setGaps({ sem: sem as Sem, list: hr.gaps });
+        const nGap = hr.gaps.reduce((a, g) => a + g.conflicts.length + g.holes.length + g.unknown.length, 0);
+        setMsg({
+          ok: `시수배정표(${sem}학기): 수업 ${Object.keys(hr.assign).length}개에 교사를 넣었습니다.${nGap ? ` 공강·진로 정리할 것 ${nGap}건 — 아래 '공강·진로 정리'에서 고르세요.` : ""}${hr.unmatched.length ? ` 수업을 찾지 못한 칸 ${hr.unmatched.length}건.` : ""}${hr.guessed.length ? ` 이름이 달라 짐작한 것 ${hr.guessed.length}건 — 맞는지 확인하세요.` : ""}${hr.checks.length ? ` 확인할 것 ${hr.checks.length}건.` : ""}`,
+          errs: [...hr.unmatched.map((x) => `수업을 찾지 못함: ${x}`), ...hr.guessed.map((x) => `이름이 달라 짐작함: ${x}`), ...hr.checks.map((x) => `확인: ${x}`)],
+        });
+        return;
+      }
       const r = importWorkbook(buf, units, state.frame);
       update((s) => ({ ...s, assign: { ...s.assign, ...r.assign }, limits: { ...s.limits, ...r.limits }, homeroom: { ...s.homeroom, ...r.homeroom } }));
       setMsg({
@@ -704,6 +720,18 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
   };
 
   const assigned = units.filter((u) => state.assign[u.key]?.trim()).length;
+  const downloadApin = () => {
+    if (!sem) return setMsg({ ok: "", errs: ["압핀 시수표는 학기마다 따로 만듭니다. 위에서 1학기 또는 2학기를 고른 뒤 누르세요."] });
+    const r = apinRows(units, state.assign, sem, api.classes);
+    exportApin(r, `${workYear}학년도 ${sem}학기 압핀 시수표.xlsx`);
+    setMsg({
+      ok: `${sem}학기 압핀 시수표를 내려받았습니다(${r.aoa.length - 3}줄).`,
+      errs: [
+        ...(r.noTeacher.length ? [`교사가 없거나 교사 칸을 읽지 못해 빠진 수업 ${r.noTeacher.length}개:`, ...r.noTeacher] : []),
+        ...(r.numbered.length ? [`시간 수로 나눈 수업에 앞에서부터 시간 번호(A1·A2…)를 붙였습니다 ${r.numbered.length}개 — 번호를 정하려면 교사 칸에 "김교사 A1·A2"로 적으세요:`, ...r.numbered] : []),
+      ],
+    });
+  };
   return (
     <div className={card}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
@@ -712,6 +740,9 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
           <span className="text-sm text-stone-600">배정 {assigned}/{units.length}</span>
           <button onClick={() => exportTemplate(units, state, teachers, `${workYear}학년도 교사 배정 양식.xlsx`, api.classes)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
             <Download className="w-4 h-4" /> 엑셀 양식 내려받기
+          </button>
+          <button onClick={downloadApin} title="고른 학기의 교사 배정을 압핀에 올리는 교사별 시수표 모양으로 내려받습니다" className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
+            <Download className="w-4 h-4" /> 압핀 시수표 내려받기
           </button>
           <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-amber-600 hover:bg-amber-500 text-white">
             <Upload className="w-4 h-4" /> 엑셀 올리기
@@ -724,15 +755,18 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
         한 수업을 여러 교사가 나눠 맡으면 <b className="text-stone-700">김교사 2, 이교사 1</b>처럼 이름 뒤에 띄어 시간을 적습니다. 한 사람은 시간을 빼도 됩니다(남은 시간을 맡음). 선택과목 칸을 나누면 그 타임 안에서 교사마다 몇 시간씩 맡고, 어느 시간인지는 계산이 정합니다.
         압핀처럼 시간 번호를 정하려면 <b className="text-stone-700">김교사 A1·A2, 이교사 A3·A4</b>로 적습니다 — 같은 번호(A1)는 모든 칸이 같은 시간에 듣습니다.
       </p>
+      <p className="text-sm text-stone-500 mb-1">&lsquo;압핀 시수표 내려받기&rsquo;는 고른 학기의 교사 배정을 압핀 교사별 시수표(교사 | 과목 | 타임(동시수업명)/반 | 반별 시간) 모양으로 내려받습니다. 혼자 맡은 타임 수업은 &lsquo;A&rsquo;, 나눠 맡은 것은 시간마다 &lsquo;A1&rsquo;·&lsquo;A2&rsquo; 한 줄씩입니다.</p>
+      <p className="text-sm text-stone-500 mb-1">교과별 시수배정표(시트마다 교과, &lsquo;과목명 | 1학년 … 총계&rsquo; 머리글)도 학기를 고른 뒤 올릴 수 있습니다. 공강·진로는 반마다 교사 한 명이어야 해서, 한 반에 둘 이상 적혔거나 반을 알 수 없으면 넣지 않고 &lsquo;공강·진로 정리&rsquo;에서 고르게 합니다.</p>
       <p className="text-sm text-stone-500 mb-3">압핀 시수표(교사·과목·타임(동시수업명)/반 열)를 그대로 올려도 됩니다. 학기를 고른 뒤 올리면 교사를 넣고, 선택과목 변경 탭에 없는 타임(예: G)은 ② 직접 만든 타임으로 만듭니다.</p>
       <HomeroomCard api={api} />
       {msg && (
         <div className={`mb-3 rounded-xl border p-3 text-sm ${msg.errs.length ? "border-amber-300 bg-amber-50" : "border-emerald-300 bg-emerald-50"}`}>
           {msg.ok && <p className="text-emerald-800">{msg.ok}</p>}
-          {msg.errs.slice(0, 20).map((x) => <p key={x} className="text-amber-800">{x}</p>)}
-          {msg.errs.length > 20 && <p className="text-amber-800">…외 {msg.errs.length - 20}건</p>}
+          {msg.errs.slice(0, 40).map((x) => <p key={x} className="text-amber-800">{x}</p>)}
+          {msg.errs.length > 40 && <p className="text-amber-800">…외 {msg.errs.length - 40}건</p>}
         </div>
       )}
+      {gaps.list.length > 0 && <GapFixer gaps={gaps.list} sem={gaps.sem} units={units} assign={state.assign} onPick={(k, t) => setMany([[k, t]])} onClose={() => setGaps({ sem: 1, list: [] })} />}
       <div className="flex flex-wrap items-center gap-3 mb-3">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="과목·교사 찾기" className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm w-56" />
         <label className="flex items-center gap-1.5 text-sm text-stone-600"><input type="checkbox" checked={onlyEmpty} onChange={(e) => setOnlyEmpty(e.target.checked)} /> 빈 칸만</label>
@@ -802,6 +836,52 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
         </table>
         <p className="text-xs text-stone-400 mt-2">“이 과목 전체에 같은 교사” 칸은 이름을 적고 Enter를 누르면 지금 보이는 그 과목 줄에 모두 들어갑니다.</p>
       </div>
+    </div>
+  );
+}
+
+/** 시수배정표를 올린 뒤 공강·진로가 반마다 한 명이 되도록 고르는 칸. 지금 교사 배정을 보고 끝난 것은 지움 */
+function GapFixer({ gaps, sem, units, assign, onPick, onClose }: { gaps: GapReport[]; sem: Sem; units: Unit[]; assign: Record<string, string>; onPick: (key: string, teacher: string) => void; onClose: () => void }) {
+  const now = (k: string) => (assign[k] ?? "").trim();
+  return (
+    <div className="mb-3 rounded-xl border border-violet-300 bg-violet-50/60 p-3 text-sm">
+      <div className="flex items-center justify-between mb-2">
+        <p className="font-semibold text-violet-900">공강·진로 정리 — 반마다 교사 한 명</p>
+        <button onClick={onClose} className="text-violet-700 hover:text-violet-900" title="닫기"><X className="w-4 h-4" /></button>
+      </div>
+      {gaps.map((g) => {
+        // 후보: 이 학년 이 수업을 적은 교사 중 아직 적은 시간만큼 반을 못 받은 사람 먼저
+        const mine = units.filter((u) => u.grade === g.grade && u.sem === sem && !!u.cls && !u.time && (g.kind === "공강" ? u.kind === "공강" : gapKind(u.subject) === "진로"));
+        const given = (t: string) => mine.filter((u) => now(u.key) === t).reduce((a, u) => a + u.hours, 0);
+        const left = Object.entries(g.claimed).filter(([t, h]) => given(t) < h).map(([t]) => t);
+        const pick = (key: string, opts: string[]) => (
+          <span className="inline-flex flex-wrap gap-1 ml-2">
+            {opts.map((t) => (
+              <button key={t} onClick={() => onPick(key, t)} className={`px-2 py-0.5 rounded border text-xs ${now(key) === t ? "bg-violet-600 text-white border-violet-600" : "bg-white border-violet-300 text-violet-800 hover:bg-violet-100"}`}>{t}</button>
+            ))}
+          </span>
+        );
+        return (
+          <div key={`${g.grade}${g.kind}`} className="mb-2">
+            <p className="text-violet-800 font-medium">{g.grade}학년 {g.kind}</p>
+            {g.conflicts.map((c) => (
+              <p key={c.key} className="ml-2 py-0.5">
+                <b className="font-mono">{c.target}</b> 한 반에 {new Set(c.claims.map((x) => x.teacher)).size}명이 적힘({c.claims.map((x) => `${x.teacher} ${x.where}`).join(", ")}) — 한 명 고르기:
+                {pick(c.key, [...new Set(c.claims.map((x) => x.teacher))])}
+                {now(c.key) && <span className="ml-2 text-emerald-700">✓ {now(c.key)}</span>}
+              </p>
+            ))}
+            {g.unknown.length > 0 && <p className="ml-2 py-0.5 text-amber-800">반을 알 수 없음: {g.unknown.map((x) => `${x.teacher} ${x.hours}시간(${x.where})`).join(", ")}</p>}
+            {g.holes.map((h) => (
+              <p key={h.key} className="ml-2 py-0.5">
+                <b className="font-mono">{h.target}</b> 아무도 적히지 않음{now(h.key) ? <span className="ml-2 text-emerald-700">✓ {now(h.key)}</span> : " — 고르기:"}
+                {pick(h.key, left.length ? left : Object.keys(g.claimed))}
+              </p>
+            ))}
+          </div>
+        );
+      })}
+      <p className="text-xs text-violet-700 mt-1">단추는 아직 적은 시간만큼 반을 받지 못한 교사를 먼저 보여 줍니다. 아래 표의 교사 칸에서 직접 고쳐도 됩니다. ⑤ 점검에도 &lsquo;교사 없는 반·두 명 이상인 반&rsquo;이 계속 뜹니다.</p>
     </div>
   );
 }

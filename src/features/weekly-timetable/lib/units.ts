@@ -454,6 +454,22 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
         issues.push({ level: "경고", text: `${grade}학년 ${sem}학기 ${k}: ${cs.join("·")}반에는 이 학기에 그 과목(반 수업)이 없어 그 칸은 비게 됨` });
       const noGong = us.filter((u) => u.kind === "공강" && !st.assign[u.key]?.trim()).map((u) => u.target);
       if (noGong.length) issues.push({ level: "경고", text: `${grade}학년 ${sem}학기: 공강 교사 없는 반 ${noGong.join("·")} — ③ 교사 배정에서 정하세요` });
+      // 공강·진로는 반마다 교사 한 명
+      for (const nm of [GONGGANG, "진로"]) {
+        const its = us.filter((u) => u.cls && !u.time && notClassVisit(u.subject) && (nm === GONGGANG) === (u.subject === GONGGANG));
+        // 점검은 나눈 수업(key#교사)을 받으므로 원래 수업 key로 모아 교사 수를 센다
+        const per = new Map<string, Set<string>>();
+        for (const u of its) {
+          const base = u.key.split("#")[0];
+          const ts = per.get(base) ?? new Set<string>();
+          for (const x of unitShares(u, st.assign[u.key] ?? "").shares) ts.add(x.teacher);
+          per.set(base, ts);
+        }
+        const many = [...per].filter(([, ts]) => ts.size > 1).map(([k]) => k.split("|")[3]);
+        if (many.length) issues.push({ level: "경고", text: `${grade}학년 ${sem}학기: ${nm} 교사가 두 명 이상인 반 ${many.join("·")} — 반마다 한 명이어야 합니다(③에서 고치세요)` });
+        const none = nm === GONGGANG ? [] : its.filter((u) => !st.assign[u.key]?.trim()).map((u) => u.target);
+        if (none.length) issues.push({ level: "경고", text: `${grade}학년 ${sem}학기: 진로 교사 없는 반 ${none.join("·")} — ③ 교사 배정에서 정하세요` });
+      }
       if (empty.length && Math.max(...empty) > 0) {
         const lo = Math.min(...empty);
         const hi = Math.max(...empty);
@@ -587,4 +603,22 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
 
   const order = { 불가: 0, 원칙: 1, 경고: 2, 정보: 3 };
   return issues.sort((a, b) => order[a.level] - order[b.level]);
+}
+
+/** 교사 정렬: 그 교사 시수가 가장 많은 교과(군)의 편성표 순서 → 이름. 교과(군)이 없는 교사는 뒤 */
+export function teacherOrder(units: Unit[], teacherOf: (u: Unit) => string) {
+  const catRank = new Map<string, number>();
+  const catHours = new Map<string, Map<string, number>>(); // 교사 → 교과(군) → 시수
+  for (const u of units) {
+    if (u.category && !catRank.has(u.category)) catRank.set(u.category, catRank.size);
+    const t = teacherOf(u);
+    if (!t || !u.category) continue;
+    const m = catHours.get(t) ?? new Map<string, number>();
+    catHours.set(t, m.set(u.category, (m.get(u.category) ?? 0) + u.hours));
+  }
+  const rankOf = (t: string) => {
+    const main = [...(catHours.get(t) ?? [])].sort((a, b) => b[1] - a[1])[0]?.[0];
+    return main ? catRank.get(main)! : 1e6;
+  };
+  return (a: string, b: string) => rankOf(a) - rankOf(b) || a.localeCompare(b, "ko", { numeric: true });
 }
