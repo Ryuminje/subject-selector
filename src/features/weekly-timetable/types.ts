@@ -103,6 +103,22 @@ export interface WeeklyYearState {
   classFixedSpec: Record<string, Record<string, FixedSpec>>;
   /** 배치 계산 결과(학기별) */
   result: Partial<Record<Sem, Placement>>;
+  /** 학기마다 따로 쓰는 설정(① 주간 틀·고정 칸, ④ 교사 제한, ⑥ 원칙). 없는 학기는 위의 같은 이름 값(옛 저장 파일 = 두 학기 공통)을 씀 */
+  bySem?: Partial<Record<Sem, SemSettings>>;
+}
+
+/** 학기마다 따로 저장하는 항목 */
+export const SEM_FIELDS = ["frame", "classFixed", "fixedSubjects", "fixedSpec", "classFixedSpec", "limits", "principles"] as const;
+export type SemSettings = Pick<WeeklyYearState, (typeof SEM_FIELDS)[number]>;
+export const pickSem = (y: WeeklyYearState) => Object.fromEntries(SEM_FIELDS.map((k) => [k, y[k]])) as SemSettings;
+/** 그 학기 설정을 위 항목에 펼친 상태 — 화면·계산은 이것만 봄 */
+export function forSem(y: WeeklyYearState, sem: Sem): WeeklyYearState {
+  const p = y.bySem?.[sem];
+  return p ? { ...y, ...p, principles: { ...defaultYearState().principles, ...p.principles } } : y;
+}
+/** forSem 상태를 고친 결과 next를 저장용으로 되돌림: 학기 설정은 bySem[sem]에만, 위 항목(다른 학기의 기본값)은 그대로 */
+export function withSem(y: WeeklyYearState, sem: Sem, next: WeeklyYearState): WeeklyYearState {
+  return { ...next, ...pickSem(y), bySem: { ...y.bySem, ...next.bySem, [sem]: pickSem(next) } };
 }
 
 /** 배치 결과. 칸 이름 목록은 시수만큼(같은 칸이 두 번 나올 수 있음 = 겹침) */

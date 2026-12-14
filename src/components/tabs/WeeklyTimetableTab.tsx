@@ -94,6 +94,19 @@ export function WeeklyTimetableTab() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {/* 학기 하나씩 짠다: ①~⑦ 모두 고른 학기만 다룸(주간 틀·교사 제한·원칙도 학기마다 따로) */}
+          <div className="flex rounded-xl border border-violet-300 overflow-hidden mr-2" role="group" aria-label="학기">
+            {([1, 2] as const).map((s) => (
+              <button
+                key={s}
+                onClick={() => api.setSem(s)}
+                aria-pressed={api.sem === s}
+                className={`px-4 py-2 text-sm font-bold transition-all ${api.sem === s ? "bg-violet-600 text-white" : "bg-white text-violet-700 hover:bg-violet-50"}`}
+              >
+                {s}학기
+              </button>
+            ))}
+          </div>
           {STEPS.map((s) => (
             <button
               key={s.key}
@@ -104,11 +117,11 @@ export function WeeklyTimetableTab() {
               {s.key === "check" && blockers > 0 && <span className="ml-1.5 px-1.5 rounded-full bg-rose-600 text-white text-xs">{blockers}</span>}
             </button>
           ))}
-          <span className="ml-auto text-sm text-stone-500">수업 {api.units.length}개 · 교사 {api.loads.length}명</span>
+          <span className="ml-auto text-sm text-stone-500">{api.sem}학기 수업 {api.units.length}개 · 교사 {api.loads.length}명</span>
         </div>
       </header>
 
-      <div className="px-10 py-6">
+      <div className="px-10 py-6" key={api.sem}>
         {step === "frame" && <FrameStep api={api} />}
         {step === "units" && <UnitsStep api={api} />}
         {step === "assign" && <AssignStep api={api} />}

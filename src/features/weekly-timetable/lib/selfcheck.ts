@@ -14,7 +14,7 @@ import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
 import { parseClassInfo } from "../../schedule-helper/lib/utils";
 import type { Unit } from "../types";
-import { GONGGANG, defaultYearState, fixedAllows, notClassVisit, parseSlots, withDefaults, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type WeeklyYearState } from "../types";
+import { GONGGANG, defaultYearState, fixedAllows, forSem, withSem, notClassVisit, parseSlots, withDefaults, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type WeeklyYearState } from "../types";
 
 const d = (subject: string, cat: string, sem1: number, sem2: number, splitWith?: string[]): DesignatedSubject =>
   ({ subject, category: "기초" as DesignatedSubject["category"], detailedCategory: cat, sem1, sem2, ...(splitWith ? { isSplit: true, splitWith } : {}) });
@@ -643,6 +643,33 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.equal(back.assign[au[6].key], "병"); // G5 한 시간을 혼자 맡음
   assert.deepEqual(back.guessed, []);
   assert.equal(back.unmatched.length, 1); // 공강 줄은 올리기에서 넣지 않음
+}
+
+
+// 학기 분리: 주간 틀·교사 제한·원칙은 학기마다 따로, 교사 배정 등은 함께. 옛 파일(bySem 없음)은 두 학기가 같은 값
+{
+  const y0 = withDefaults({ frame: { ...defaultYearState().frame, fixed: ["목7"] }, limits: { 갑: { blocked: ["월1"] } }, assign: { k: "갑" } });
+  assert.deepEqual(forSem(y0, 1).frame.fixed, ["목7"]);
+  assert.deepEqual(forSem(y0, 2).limits, { 갑: { blocked: ["월1"] } });
+  // 1학기만 고침(설정 + 교사 배정)
+  const s1 = forSem(y0, 1);
+  const y1 = withSem(y0, 1, { ...s1, frame: { ...s1.frame, fixed: ["목7", "금7"] }, limits: {}, principles: { ...s1.principles, noTriple: { on: false, weight: 1 } }, assign: { ...s1.assign, k2: "을" } });
+  assert.deepEqual(forSem(y1, 1).frame.fixed, ["목7", "금7"]);
+  assert.deepEqual(forSem(y1, 1).limits, {});
+  assert.equal(forSem(y1, 1).principles.noTriple.on, false);
+  assert.deepEqual(forSem(y1, 2).frame.fixed, ["목7"]); // 2학기는 그대로
+  assert.deepEqual(forSem(y1, 2).limits, { 갑: { blocked: ["월1"] } });
+  assert.equal(forSem(y1, 2).principles.noTriple.on, true);
+  assert.deepEqual(forSem(y1, 2).assign, { k: "갑", k2: "을" }); // 교사 배정은 함께(키에 학기가 들어 있음)
+  // 2학기를 고쳐도 1학기는 그대로
+  const s2 = forSem(y1, 2);
+  const y2 = withSem(y1, 2, { ...s2, frame: { ...s2.frame, periods: { ...s2.frame.periods, 수: 6 } } });
+  assert.equal(forSem(y2, 2).frame.periods.수, 6);
+  assert.equal(forSem(y2, 1).frame.periods.수, 7);
+  assert.deepEqual(forSem(y2, 1).frame.fixed, ["목7", "금7"]);
+  // 저장 파일에 없던 새 원칙도 학기 설정에 채워짐
+  const y3 = withDefaults({ ...y2, bySem: { ...y2.bySem, 1: { ...y2.bySem![1]!, principles: {} as WeeklyYearState["principles"] } } });
+  assert.equal(forSem(y3, 1).principles.noTriple.on, true);
 }
 
 console.log("selfcheck ok —", units.length, "units");

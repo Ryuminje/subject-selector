@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
-import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type CustomTime, type ExtraSubject, type FixedSpec, type Grade, type Sem, type Unit, type WeeklyFrame } from "../types";
+import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type CustomTime, type ExtraSubject, type FixedSpec, type Grade, type Sem, type SemSettings, type Unit, type WeeklyFrame } from "../types";
 import { crossGroups, crossKey, defaultFirstHalf, hourLabel, parseCustomTime, sortForAssign, subjectKey, unitShares } from "../lib/units";
 import { apinRows, exportApin, exportTemplate, importApin, importHoursTable, importWorkbook, gapKind, type GapReport } from "../lib/excel";
 
@@ -14,20 +14,31 @@ const chip = (on: boolean) =>
   `px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${on ? "bg-amber-500 text-white border-amber-500" : "bg-white text-stone-600 border-stone-300 hover:bg-stone-50"}`;
 const numBox = "w-16 px-2 py-1 border border-stone-300 rounded-lg text-center bg-white";
 
-/** 학년·학기 고르기(수업 목록·교사 배정이 같이 씀) */
-function GradeSemPicker({ grade, sem, onGrade, onSem, all }: { grade: Grade | 0; sem: Sem | 0; onGrade: (g: Grade | 0) => void; onSem: (s: Sem | 0) => void; all?: boolean }) {
+/** 학년 고르기(수업 목록·교사 배정이 같이 씀). 학기는 탭 맨 위에서 고름 */
+function GradePicker({ grade, onGrade, all }: { grade: Grade | 0; onGrade: (g: Grade | 0) => void; all?: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       {all && <button className={chip(grade === 0)} onClick={() => onGrade(0)}>전체 학년</button>}
       {([1, 2, 3] as Grade[]).map((g) => (
         <button key={g} className={chip(grade === g)} onClick={() => onGrade(g)}>{g}학년</button>
       ))}
-      <span className="w-px h-6 bg-stone-300 mx-1" />
-      {all && <button className={chip(sem === 0)} onClick={() => onSem(0)}>두 학기</button>}
-      {([1, 2] as Sem[]).map((s) => (
-        <button key={s} className={chip(sem === s)} onClick={() => onSem(s)}>{s}학기</button>
-      ))}
     </div>
+  );
+}
+
+/** ①④⑥: 학기마다 따로 저장하는 설정 — 다른 학기 것을 통째로 가져오기 */
+function CopyOtherSem({ api, keys, what }: { api: WeeklyApi; keys: (keyof SemSettings)[]; what: string }) {
+  const { sem, otherSem, copyFromOther } = api;
+  return (
+    <p className="text-xs text-violet-800 bg-violet-50 border border-violet-200 rounded-lg px-3 py-1.5 mb-3 flex flex-wrap items-center gap-2">
+      <span>{sem}학기 {what}입니다(학기마다 따로 저장).</span>
+      <button
+        className="px-2 py-0.5 rounded-md border border-violet-300 bg-white hover:bg-violet-100 font-medium"
+        onClick={() => window.confirm(`${otherSem}학기 ${what}을(를) ${sem}학기로 가져올까요? 지금 ${sem}학기 ${what}은(는) 바뀝니다.`) && copyFromOther(keys)}
+      >
+        {otherSem}학기 설정 가져오기
+      </button>
+    </p>
   );
 }
 
@@ -199,6 +210,7 @@ export function FrameStep({ api }: { api: WeeklyApi }) {
     <div className="grid lg:grid-cols-[auto_1fr] gap-5">
       <div className={card}>
         <h3 className="font-bold text-stone-800 mb-1">요일별 교시 수와 기본 고정 칸</h3>
+        <CopyOtherSem api={api} keys={["frame", "classFixed", "fixedSpec", "classFixedSpec", "fixedSubjects"]} what="주간 틀·고정 칸" />
         <p className="text-sm text-stone-500 mb-4">칸을 눌러 무엇이 들어가는지 고르세요(수업 칸·창체·공강·과목 지정·비움). 공강은 반마다 &lsquo;공강&rsquo; 수업이 생겨 ③ 교사 배정에서 교사를 정하고(교사 시수에 들어감), 과목 지정은 그 반의 그 과목 1시간을 그 칸에 고정합니다. 반마다 다르면 오른쪽 &lsquo;반별 고정 칸&rsquo;에서 고칩니다.</p>
         <div className="flex flex-wrap gap-3 mb-4">
           {f.days.map((d) => (
@@ -329,10 +341,9 @@ function ClassFixedCard({ api }: { api: WeeklyApi }) {
 
 // ② 수업 목록 ──────────────────────────────────────────
 export function UnitsStep({ api }: { api: WeeklyApi }) {
-  const { units, state, update, classes, designatedSubjects } = api;
+  const { units, state, update, classes, designatedSubjects, sem } = api;
   const [grade, setGrade] = useState<Grade | 0>(1);
-  const [sem, setSem] = useState<Sem | 0>(1);
-  const shown = units.filter((u) => (!grade || u.grade === grade) && (!sem || u.sem === sem));
+  const shown = units.filter((u) => !grade || u.grade === grade);
   const rows = useMemo(() => {
     const m = new Map<string, { u: Unit; n: number; total: number }>();
     for (const u of shown) {
@@ -364,8 +375,8 @@ export function UnitsStep({ api }: { api: WeeklyApi }) {
     <div className="space-y-5">
       <div className={card}>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <GradeSemPicker grade={grade} sem={sem} onGrade={setGrade} onSem={setSem} all />
-          <span className="text-sm text-stone-600">수업 <b>{shown.length}</b>개 · 주당 합계 <b>{shown.reduce((a, u) => a + u.hours, 0)}</b>시간</span>
+          <GradePicker grade={grade} onGrade={setGrade} all />
+          <span className="text-sm text-stone-600">{sem}학기 수업 <b>{shown.length}</b>개 · 주당 합계 <b>{shown.reduce((a, u) => a + u.hours, 0)}</b>시간</span>
         </div>
         <p className="text-sm text-stone-500 mb-3">
           편성표(지정 과목·교차이수), 타임 배정(구획), 선택과목 변경 탭의 타임별 시간표(선택 — 칸 하나가 분반 하나)에서 자동으로 만듭니다. 여기서 직접 고치지 않고 그 탭에서 고칩니다. 어디에도 없는 반별 수업은 아래 &lsquo;수업 직접 추가&rsquo;에서 넣습니다.
@@ -428,7 +439,7 @@ export function UnitsStep({ api }: { api: WeeklyApi }) {
 
       <ExtraSubjectsCard api={api} grade={grade || 1} onRemove={removeExtra} />
 
-      <CustomTimesCard api={api} grade={grade || 3} sem={sem || 1} />
+      <CustomTimesCard api={api} grade={grade || 3} sem={sem} />
 
       {groups.length > 0 && grade !== 0 && (
         <div className={card}>
@@ -476,7 +487,7 @@ function CustomTimesCard({ api, grade, sem }: { api: WeeklyApi; grade: Grade; se
         <b className="text-stone-700">3-1: 논리학 G1·G2, 스포츠 G3, 미술감상 G4, 논술 G5</b>. 같은 번호(G1)는 모든 칸이 같은 시간에 듣습니다. 번호 대신 <b className="text-stone-700">논리학 2, 스포츠 1</b>처럼 시간 수만 적으면 어느 시간인지는 계산이 정합니다.
         엑셀에서 칸·과목 열을 복사해 붙여도 됩니다. 교사는 ③에서 칸·과목마다 정하고, 압핀 시수표를 올리면 저절로 만들어집니다.
       </p>
-      {state.customTimes.map((c) => {
+      {state.customTimes.filter((c) => c.sem === sem).map((c) => {
         const { cols, errors } = parseCustomTime(c);
         return (
           <div key={c.id} className="mb-4 rounded-xl border border-stone-200 p-3">
@@ -484,11 +495,6 @@ function CustomTimesCard({ api, grade, sem }: { api: WeeklyApi; grade: Grade; se
               <label className="text-sm text-stone-700">학년<br />
                 <select className={box} value={c.grade} onChange={(e) => set(c.id, { grade: Number(e.target.value) as Grade })}>
                   {([1, 2, 3] as Grade[]).map((x) => <option key={x} value={x}>{x}학년</option>)}
-                </select>
-              </label>
-              <label className="text-sm text-stone-700">학기<br />
-                <select className={box} value={c.sem} onChange={(e) => set(c.id, { sem: Number(e.target.value) as Sem })}>
-                  {([1, 2] as Sem[]).map((x) => <option key={x} value={x}>{x}학기</option>)}
                 </select>
               </label>
               <label className="text-sm text-stone-700">타임 이름<br /><input className={`${box} w-16`} value={c.time} onChange={(e) => set(c.id, { time: e.target.value.trim() })} /></label>
@@ -505,7 +511,7 @@ function CustomTimesCard({ api, grade, sem }: { api: WeeklyApi; grade: Grade; se
           </div>
         );
       })}
-      {!state.customTimes.length && <p className="text-sm text-stone-400">아직 없습니다.</p>}
+      {!state.customTimes.some((c) => c.sem === sem) && <p className="text-sm text-stone-400">{sem}학기에는 아직 없습니다.</p>}
     </div>
   );
 }
@@ -571,8 +577,8 @@ function ExtraSubjectsCard({ api, grade: g0, onRemove }: { api: WeeklyApi; grade
           </thead>
           <tbody>
             {list.map((x) => {
-              // 시수를 넣었는데 목록에 안 들어간 학기: 빼기로 뺐거나, 그 학기에 같은 이름 수업(편성표·구획 등)이 이미 있음
-              const missing = ([1, 2] as Sem[]).filter((s) => x.hours[s] > 0 && !units.some((u) => u.kind === "추가" && u.grade === x.grade && u.sem === s && u.subject === x.subject.trim()));
+              // 시수를 넣었는데 목록에 안 들어간 학기: 빼기로 뺐거나, 그 학기에 같은 이름 수업(편성표·구획 등)이 이미 있음. 수업 목록은 고른 학기 것뿐이라 그 학기만 봄
+              const missing = ([api.sem] as Sem[]).filter((s) => x.hours[s] > 0 && !units.some((u) => u.kind === "추가" && u.grade === x.grade && u.sem === s && u.subject === x.subject.trim()));
               const note = missing.map((s) => `${s}학기: ${state.excluded.includes(subjectKey(x.grade, s, x.subject.trim())) ? "빼기로 뺀 상태" : "같은 이름 수업이 이미 있어 빠짐 — 확인 필요"}`).join(" · ");
               return (
                 <tr key={x.id} className="border-b border-stone-100">
@@ -644,7 +650,7 @@ function HomeroomCard({ api }: { api: WeeklyApi }) {
 export function AssignStep({ api }: { api: WeeklyApi }) {
   const { units, state, update, teachers, workYear } = api;
   const [grade, setGrade] = useState<Grade | 0>(1);
-  const [sem, setSem] = useState<Sem | 0>(1);
+  const sem = api.sem;
   const [q, setQ] = useState("");
   const [onlyEmpty, setOnlyEmpty] = useState(false);
   const [msg, setMsg] = useState<{ ok: string; errs: string[] } | null>(null);
@@ -653,7 +659,7 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
 
   const ordered = useMemo(() => sortForAssign(units), [units]);
   const shown = ordered.filter(
-    (u) => (!grade || u.grade === grade) && (!sem || u.sem === sem) && (!q || u.subject.includes(q) || (state.assign[u.key] ?? "").includes(q)) && (!onlyEmpty || !state.assign[u.key]?.trim()),
+    (u) => (!grade || u.grade === grade) && (!q || u.subject.includes(q) || (state.assign[u.key] ?? "").includes(q)) && (!onlyEmpty || !state.assign[u.key]?.trim()),
   );
   const setMany = (pairs: [string, string][]) => update((s) => {
     const assign = { ...s.assign };
@@ -679,11 +685,7 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
     if (!file) return;
     try {
       const buf = await file.arrayBuffer();
-      const ap = importApin(buf, units, sem || 1, state.customTimes);
-      if (ap && !sem) {
-        setMsg({ ok: "", errs: ["압핀 시수표에는 학기가 적혀 있지 않습니다. 위에서 1학기 또는 2학기를 고른 뒤 다시 올리세요."] });
-        return;
-      }
+      const ap = importApin(buf, units, sem, state.customTimes);
       if (ap) {
         const same = (c: CustomTime) => ap.customTimes.some((x) => x.grade === c.grade && x.sem === c.sem && x.time.trim() === c.time.trim());
         update((s) => ({ ...s, assign: { ...s.assign, ...ap.assign }, customTimes: [...s.customTimes.filter((c) => !same(c)), ...ap.customTimes] }));
@@ -693,14 +695,10 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
         });
         return;
       }
-      const hr = importHoursTable(buf, units, sem || 1);
-      if (hr && !sem) {
-        setMsg({ ok: "", errs: ["시수배정표에는 학기가 적혀 있지 않습니다. 위에서 1학기 또는 2학기를 고른 뒤 다시 올리세요."] });
-        return;
-      }
+      const hr = importHoursTable(buf, units, sem);
       if (hr) {
         update((s) => ({ ...s, assign: { ...s.assign, ...hr.assign } }));
-        setGaps({ sem: sem as Sem, list: hr.gaps });
+        setGaps({ sem, list: hr.gaps });
         const nGap = hr.gaps.reduce((a, g) => a + g.conflicts.length + g.holes.length + g.unknown.length, 0);
         setMsg({
           ok: `시수배정표(${sem}학기): 수업 ${Object.keys(hr.assign).length}개에 교사를 넣었습니다.${nGap ? ` 공강·진로 정리할 것 ${nGap}건 — 아래 '공강·진로 정리'에서 고르세요.` : ""}${hr.unmatched.length ? ` 수업을 찾지 못한 칸 ${hr.unmatched.length}건.` : ""}${hr.guessed.length ? ` 이름이 달라 짐작한 것 ${hr.guessed.length}건 — 맞는지 확인하세요.` : ""}${hr.checks.length ? ` 확인할 것 ${hr.checks.length}건.` : ""}`,
@@ -721,7 +719,6 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
 
   const assigned = units.filter((u) => state.assign[u.key]?.trim()).length;
   const downloadApin = () => {
-    if (!sem) return setMsg({ ok: "", errs: ["압핀 시수표는 학기마다 따로 만듭니다. 위에서 1학기 또는 2학기를 고른 뒤 누르세요."] });
     const r = apinRows(units, state.assign, sem, api.classes);
     exportApin(r, `${workYear}학년도 ${sem}학기 압핀 시수표.xlsx`);
     setMsg({
@@ -735,7 +732,7 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
   return (
     <div className={card}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-        <GradeSemPicker grade={grade} sem={sem} onGrade={setGrade} onSem={setSem} all />
+        <GradePicker grade={grade} onGrade={setGrade} all />
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-stone-600">배정 {assigned}/{units.length}</span>
           <button onClick={() => exportTemplate(units, state, teachers, `${workYear}학년도 교사 배정 양식.xlsx`, api.classes)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
@@ -755,9 +752,9 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
         한 수업을 여러 교사가 나눠 맡으면 <b className="text-stone-700">김교사 2, 이교사 1</b>처럼 이름 뒤에 띄어 시간을 적습니다. 한 사람은 시간을 빼도 됩니다(남은 시간을 맡음). 선택과목 칸을 나누면 그 타임 안에서 교사마다 몇 시간씩 맡고, 어느 시간인지는 계산이 정합니다.
         압핀처럼 시간 번호를 정하려면 <b className="text-stone-700">김교사 A1·A2, 이교사 A3·A4</b>로 적습니다 — 같은 번호(A1)는 모든 칸이 같은 시간에 듣습니다.
       </p>
-      <p className="text-sm text-stone-500 mb-1">&lsquo;압핀 시수표 내려받기&rsquo;는 고른 학기의 교사 배정을 압핀 교사별 시수표(교사 | 과목 | 타임(동시수업명)/반 | 반별 시간) 모양으로 내려받습니다. 혼자 맡은 타임 수업은 &lsquo;A&rsquo;, 나눠 맡은 것은 시간마다 &lsquo;A1&rsquo;·&lsquo;A2&rsquo; 한 줄씩입니다.</p>
-      <p className="text-sm text-stone-500 mb-1">교과별 시수배정표(시트마다 교과, &lsquo;과목명 | 1학년 … 총계&rsquo; 머리글)도 학기를 고른 뒤 올릴 수 있습니다. 공강·진로는 반마다 교사 한 명이어야 해서, 한 반에 둘 이상 적혔거나 반을 알 수 없으면 넣지 않고 &lsquo;공강·진로 정리&rsquo;에서 고르게 합니다.</p>
-      <p className="text-sm text-stone-500 mb-3">압핀 시수표(교사·과목·타임(동시수업명)/반 열)를 그대로 올려도 됩니다. 학기를 고른 뒤 올리면 교사를 넣고, 선택과목 변경 탭에 없는 타임(예: G)은 ② 직접 만든 타임으로 만듭니다.</p>
+      <p className="text-sm text-stone-500 mb-1">&lsquo;압핀 시수표 내려받기&rsquo;는 맨 위에서 고른 학기의 교사 배정을 압핀 교사별 시수표(교사 | 과목 | 타임(동시수업명)/반 | 반별 시간) 모양으로 내려받습니다. 혼자 맡은 타임 수업은 &lsquo;A&rsquo;, 나눠 맡은 것은 시간마다 &lsquo;A1&rsquo;·&lsquo;A2&rsquo; 한 줄씩입니다.</p>
+      <p className="text-sm text-stone-500 mb-1">교과별 시수배정표(시트마다 교과, &lsquo;과목명 | 1학년 … 총계&rsquo; 머리글)도 올릴 수 있습니다(맨 위에서 고른 학기로 넣음). 공강·진로는 반마다 교사 한 명이어야 해서, 한 반에 둘 이상 적혔거나 반을 알 수 없으면 넣지 않고 &lsquo;공강·진로 정리&rsquo;에서 고르게 합니다.</p>
+      <p className="text-sm text-stone-500 mb-3">압핀 시수표(교사·과목·타임(동시수업명)/반 열)를 그대로 올려도 됩니다. 맨 위에서 고른 학기로 교사를 넣고, 선택과목 변경 탭에 없는 타임(예: G)은 ② 직접 만든 타임으로 만듭니다.</p>
       <HomeroomCard api={api} />
       {msg && (
         <div className={`mb-3 rounded-xl border p-3 text-sm ${msg.errs.length ? "border-amber-300 bg-amber-50" : "border-emerald-300 bg-emerald-50"}`}>
@@ -766,7 +763,7 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
           {msg.errs.length > 40 && <p className="text-amber-800">…외 {msg.errs.length - 40}건</p>}
         </div>
       )}
-      {gaps.list.length > 0 && <GapFixer gaps={gaps.list} sem={gaps.sem} units={units} assign={state.assign} onPick={(k, t) => setMany([[k, t]])} onClose={() => setGaps({ sem: 1, list: [] })} />}
+      {gaps.list.length > 0 && gaps.sem === sem && <GapFixer gaps={gaps.list} sem={gaps.sem} units={units} assign={state.assign} onPick={(k, t) => setMany([[k, t]])} onClose={() => setGaps({ sem: 1, list: [] })} />}
       <div className="flex flex-wrap items-center gap-3 mb-3">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="과목·교사 찾기" className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm w-56" />
         <label className="flex items-center gap-1.5 text-sm text-stone-600"><input type="checkbox" checked={onlyEmpty} onChange={(e) => setOnlyEmpty(e.target.checked)} /> 빈 칸만</label>
@@ -900,6 +897,7 @@ export function LimitsStep({ api }: { api: WeeklyApi }) {
   return (
     <div className="grid lg:grid-cols-[auto_1fr] gap-5">
       <div className={card}>
+        <CopyOtherSem api={api} keys={["limits"]} what="교사 제한" />
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <select value={t} onChange={(e) => setWho(e.target.value)} className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm bg-white">
             {!teachers.length && <option value="">교사 없음 — ③에서 먼저 배정하세요</option>}
@@ -921,7 +919,7 @@ export function LimitsStep({ api }: { api: WeeklyApi }) {
           <>
             <p className="text-sm text-stone-600 mb-3">
               <b className="text-stone-800">{t}</b> — 수업 불가 칸을 누르세요.
-              {load && <> 시수 1학기 {load.hours[1]} · 2학기 {load.hours[2]}</>}
+              {load && <> {api.sem}학기 시수 {load.hours[api.sem]}</>}
             </p>
             <SlotGrid
               frame={state.frame} marked={new Set(lim.blocked)} dim={new Set(state.frame.fixed)} dimText={(s) => cellText(state.fixedSpec[s] ?? EMPTY_SPEC)} markClass="bg-rose-500 text-white"
@@ -969,16 +967,16 @@ const LEVEL_STYLE = {
   정보: "bg-sky-50 border-sky-200 text-sky-800",
 };
 export function CheckStep({ api }: { api: WeeklyApi }) {
-  const { issues, loads } = api;
+  const { issues, loads, sem } = api;
   const [sort, setSort] = useState<"name" | "hours">("hours");
-  const rows = [...loads].sort((a, b) => (sort === "name" ? a.teacher.localeCompare(b.teacher, "ko") : Math.max(b.hours[1], b.hours[2]) - Math.max(a.hours[1], a.hours[2])));
+  const rows = [...loads].sort((a, b) => (sort === "name" ? a.teacher.localeCompare(b.teacher, "ko") : b.hours[sem] - a.hours[sem]));
   const count = (lv: string) => issues.filter((i) => i.level === lv).length;
   return (
     <div className="grid xl:grid-cols-2 gap-5">
       <div className={card}>
         <h3 className="font-bold text-stone-800 mb-1 flex items-center gap-2"><AlertTriangle className="w-5 h-5 text-amber-600" /> 배치 전 점검</h3>
         <p className="text-sm text-stone-500 mb-3">
-          배치하기 전에 숫자로 알 수 있는 문제입니다. 불가 {count("불가")} · 원칙 충돌 {count("원칙")} · 경고 {count("경고")} · 정보 {count("정보")}. 3연강처럼 배치해 봐야 아는 것은 다음 단계에서 봅니다.
+          {sem}학기를 배치하기 전에 숫자로 알 수 있는 문제입니다. 불가 {count("불가")} · 원칙 충돌 {count("원칙")} · 경고 {count("경고")} · 정보 {count("정보")}. 3연강처럼 배치해 봐야 아는 것은 다음 단계에서 봅니다.
         </p>
         <ul className="space-y-1.5">
           {issues.map((i, k) => (
@@ -989,7 +987,7 @@ export function CheckStep({ api }: { api: WeeklyApi }) {
       </div>
       <div className={card}>
         <div className="flex items-center justify-between mb-3">
-          <h3 className="font-bold text-stone-800">교사별 시수 (자동 계산) {loads.length}명</h3>
+          <h3 className="font-bold text-stone-800">{sem}학기 교사별 시수 (자동 계산) {loads.length}명</h3>
           <div className="flex gap-1">
             <button className={chip(sort === "hours")} onClick={() => setSort("hours")}>시수순</button>
             <button className={chip(sort === "name")} onClick={() => setSort("name")}>이름순</button>
@@ -997,15 +995,14 @@ export function CheckStep({ api }: { api: WeeklyApi }) {
         </div>
         <div className="max-h-[65vh] overflow-y-auto">
           <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-white"><tr className="text-stone-600 border-b border-stone-200"><th className="text-left py-1.5">교사</th><th className="text-left">교과(군)</th><th className="text-left">학년</th><th className="text-right">1학기</th><th className="text-right pr-2">2학기</th></tr></thead>
+            <thead className="sticky top-0 bg-white"><tr className="text-stone-600 border-b border-stone-200"><th className="text-left py-1.5">교사</th><th className="text-left">교과(군)</th><th className="text-left">학년</th><th className="text-right pr-2">시수</th></tr></thead>
             <tbody>
               {rows.map((l) => (
                 <tr key={l.teacher} className="border-b border-stone-100">
                   <td className="py-1.5 font-medium text-stone-800">{l.teacher}</td>
                   <td className="text-stone-600">{l.categories.join(", ")}</td>
                   <td className={l.grades.length > 1 ? "text-amber-700" : "text-stone-600"}>{l.grades.join("·")}</td>
-                  <td className={`text-right ${l.hours[1] >= 20 ? "text-rose-700 font-bold" : ""}`}>{l.hours[1]}</td>
-                  <td className={`text-right pr-2 ${l.hours[2] >= 20 ? "text-rose-700 font-bold" : ""}`}>{l.hours[2]}</td>
+                  <td className={`text-right pr-2 ${l.hours[sem] >= 20 ? "text-rose-700 font-bold" : ""}`}>{l.hours[sem]}</td>
                 </tr>
               ))}
             </tbody>
@@ -1022,6 +1019,7 @@ export function PrinciplesStep({ api }: { api: WeeklyApi }) {
   return (
     <div className={card}>
       <h3 className="font-bold text-stone-800 mb-1">시간표 원칙</h3>
+      <CopyOtherSem api={api} keys={["principles"]} what="원칙" />
       <p className="text-sm text-stone-500 mb-4">다음 단계(배치 계산)에서 씁니다. 다 지킬 수 없으면 중요도가 낮은 원칙부터 양보하고, 그 이유를 숫자로 알려 줍니다.</p>
       <ul className="divide-y divide-stone-100">
         {PRINCIPLES.map((p) => {

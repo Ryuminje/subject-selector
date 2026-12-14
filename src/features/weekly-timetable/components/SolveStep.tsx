@@ -3,7 +3,7 @@
 // ⑦ 배치 — 계산기(lib/solver.ts)를 Web Worker로 돌리고, 결과를 독립 검사기(lib/verify.ts)로 다시 세어 보여 줍니다.
 // 결과는 state.result[학기]에 저장되어 작업 내역 파일에 같이 들어갑니다. 표의 수업을 누르면 손으로 옮길 후보(lib/manual.ts)가 나옵니다.
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, Play, Square, Undo2, X } from "lucide-react";
 import * as XLSX from "xlsx-js-style";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
@@ -31,9 +31,8 @@ const EFFORT = [
 
 export function SolveStep({ api }: { api: WeeklyApi }) {
   // 분담 수업을 교사마다 나눈 목록·교사 배정으로 계산·검사(저장은 update로 원래 상태에)
-  const { update, classes, workYear } = api;
+  const { update, classes, workYear, sem } = api;
   const { units, st: state } = api.plan;
-  const [sem, setSem] = useState<Sem>(1);
   const [effort, setEffort] = useState(1_000_000);
   const [prog, setProg] = useState<SolveProgress | null>(null);
   const [view, setView] = useState<"class" | "teacher">("class");
@@ -43,6 +42,8 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
   const [showBad, setShowBad] = useState(false);
   const [undo, setUndo] = useState<{ sem: Sem; res: Placement }[]>([]);
   const worker = useRef<Worker | null>(null);
+  // 화면을 떠나면(맨 위에서 학기를 바꾸면 탭이 key로 새로 그림) 돌던 계산을 멈춤
+  useEffect(() => () => worker.current?.terminate(), []);
 
   const semUnits = useMemo(() => units.filter((u) => u.sem === sem), [units, sem]);
   const sig = useMemo(() => inputSig({ units: semUnits, st: state, classes }), [semUnits, state, classes]);
@@ -140,10 +141,6 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     <div className="space-y-5">
       <div className={card}>
         <div className="flex flex-wrap items-center gap-2">
-          {([1, 2] as Sem[]).map((s) => (
-            <button key={s} className={chip(sem === s)} onClick={() => { setSem(s); setPicked(null); }} disabled={!!prog}>{s}학기</button>
-          ))}
-          <span className="mx-2 text-stone-300">|</span>
           {EFFORT.map((e) => (
             <button key={e.n} className={chip(effort === e.n)} onClick={() => setEffort(e.n)} disabled={!!prog}>{e.label}</button>
           ))}
