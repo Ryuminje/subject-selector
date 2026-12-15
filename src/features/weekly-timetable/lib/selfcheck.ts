@@ -596,6 +596,37 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.equal(hr.checks.length, 1, JSON.stringify(hr.checks));
   assert.equal(hr.unmatched.length, 0, JSON.stringify(hr.unmatched));
   assert.equal(importHoursTable(book([["교사", "과목", "타임(동시수업명)/반"]]), hu, 2), null); // 시수배정표 아님
+
+  // 2027 1학기 모양: 3학년 "A(1)" 칸이 반마다 도는 지정 과목이면 그 반(A타임 아님), 2학년 "B1·B2"는 B타임 안의 첫째·둘째 칸
+  const h2: Unit[] = [
+    U(3, "지정", "독서와 작문", "3-1", 4, { cls: 1 }), U(3, "지정", "독서와 작문", "3-2", 4, { cls: 2 }), U(3, "지정", "독서와 작문", "3-3", 4, { cls: 3 }),
+    U(3, "선택", "미적분Ⅱ", "A·3-1", 3, { time: "A", col: "3-1" }),
+    U(3, "지정", "논술", "3-2", 3, { cls: 2 }), // 같은 이름 반 수업이 있어도 한 칸만 적힌 B(2) 논술은 B타임 쪽
+    U(3, "선택", "논술", "B·3-1", 3, { time: "B", col: "3-1" }),
+    U(2, "선택", "세계사", "B·2-8", 3, { time: "B", col: "2-8" }),
+    U(2, "선택", "현대사회와 윤리1", "B·2-5", 3, { time: "B", col: "2-5" }),
+    U(2, "선택", "현대사회와 윤리2", "B·2-6", 3, { time: "B", col: "2-6" }),
+  ];
+  const h2r = importHoursTable(book([
+    ["", "과목명", "1학년", "소계", "2학년", "", "", "소계", "3학년", "", "", "소계", "총계"],
+    ["", "", 1, "", "A", "B1", "B2", "", "A(1)", "B(2)", 3, "", ""],
+    ["국어1", "독서와 작문", "", "", "", "", "", "", 4, 4, 4, 12, 12],
+    ["수학1", "미적분Ⅱ", "", "", "", "", "", "", 3, "", "", 3, 6],
+    ["", "논술", "", "", "", "", "", "", "", 3, "", 3, ""],
+    ["사회1", "세계사", "", "", "", 3, "", 3, "", "", "", "", 9],
+    ["", "현대 사회와 윤리", "", "", "", 3, 3, 6, "", "", "", "", ""],
+  ]), h2, 2)!;
+  assert.equal(h2r.assign["3|2|독서와 작문|3-1"], "국어1");
+  assert.equal(h2r.assign["3|2|독서와 작문|3-2"], "국어1");
+  assert.equal(h2r.assign["3|2|독서와 작문|3-3"], "국어1");
+  assert.equal(h2r.assign["3|2|미적분Ⅱ|A·3-1"], "수학1");
+  assert.equal(h2r.assign["3|2|논술|B·3-1"], "수학1");
+  assert.equal(h2r.assign["3|2|논술|3-2"], undefined);
+  assert.equal(h2r.assign["2|2|세계사|B·2-8"], "사회1");
+  assert.equal(h2r.assign["2|2|현대사회와 윤리1|B·2-5"], "사회1");
+  assert.equal(h2r.assign["2|2|현대사회와 윤리2|B·2-6"], "사회1");
+  assert.equal(h2r.unmatched.length, 0, JSON.stringify(h2r.unmatched));
+  assert.equal(h2r.checks.length, 0, JSON.stringify(h2r.checks));
   // ⑤ 점검: 공강·진로가 한 반에 두 명이면 경고, 진로 교사 없는 반 경고
   const pst: WeeklyYearState = { ...defaultYearState(), assign: { "1|2|공강|1-1": "갑 1, 을 1", "1|2|진로|1-1": "병" } };
   const two = hu.filter((u) => u.grade === 1).map((u) => (u.key === "1|2|공강|1-1" ? { ...u, hours: 2 } : u));

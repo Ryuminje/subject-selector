@@ -336,7 +336,8 @@ export function exportApin(rows: ApinRows, fileName: string) {
 // ── 교과별 시수배정표(수기) 올리기 ──
 // 시트 = 교과. 머리글 두 줄: "과목명 | 1학년 … 소계 | 2학년 … | 3학년 … | 총계" / 칸 이름(1~8반, A~D타임, 3학년 "A(1)"·"1(G)"·숫자).
 // 교사 블록: 총계 칸에 숫자가 있는 줄에서 시작. A열 = 교사 코드(국어1)·이름("미술 (이름)"이면 괄호 안). 과목 칸이 "과목(이름)"이면 그 사람 수업(강사).
-// 3학년 "A(1)" 칸: 과목이면 A타임, 공강·진로면 3-1반. 3학년 숫자 칸: 그 반 반 수업이 없으면 G타임 그 반 칸.
+// 3학년 "A(1)" 칸: 3-1반에 같은 이름 반 수업(지정 과목·공강·진로)이 있으면 그 반, 없으면 A타임. 3학년 숫자 칸: 그 반 반 수업이 없으면 G타임 그 반 칸.
+// "B1"·"B2" 칸: B타임 안의 첫째·둘째 칸(같은 과목이 그 타임에 여럿일 때 이름 끝 숫자, 없으면 칸 순서).
 // 공강·진로는 반마다 교사 한 명이어야 하므로, 한 반에 둘 이상이 적혔거나 반을 알 수 없으면 넣지 않고 gaps 로 돌려준다.
 
 /** 반마다 교사 한 명이어야 하는 수업(공강·진로)의 이름. 아니면 "" */
@@ -461,16 +462,20 @@ export function importHoursTable(buf: ArrayBuffer, units: Unit[], sem: Sem): Hou
   }
 
   // 2) 칸 → 수업
+  const rowCols = new Map<string, number>(); // `${줄}|${학년}` → 그 줄에 적힌 그 학년 칸 수
+  for (const b of blocks) for (const c of b.cells) if (!c.sub) rowCols.set(`${c.where}|${c.g}`, (rowCols.get(`${c.where}|${c.g}`) ?? 0) + 1);
   const place = (teacher: string, c: Cell) => {
     const { subject, g, token, hours, where } = c;
     const gk = gapKind(subject);
     let cls: number | undefined;
     let time: string | undefined;
+    let sec: number | undefined; // B1·B2: B타임 안의 몇째 칸
     let m: RegExpExecArray | null;
     if (c.sub) cls = undefined;
     else if (/^\d+$/.test(token)) cls = Number(token);
     else if ((m = /^(\d+)\(([A-Z])\)$/.exec(token))) [cls, time] = [Number(m[1]), m[2]]; // 1(G)
     else if ((m = /^([A-Z])(?:\((\d+)\))?$/.exec(token))) [time, cls] = [m[1], m[2] ? Number(m[2]) : g === 3 ? c.pos : undefined];
+    else if ((m = /^([A-Z])(\d)$/.exec(token))) [time, sec] = [m[1], Number(m[2])];
     else { checks.push(`${where}: 칸 이름 "${token}"을 읽지 못함`); return; }
 
     if (gk) {
@@ -493,12 +498,31 @@ export function importHoursTable(buf: ArrayBuffer, units: Unit[], sem: Sem): Hou
       }
       if (g !== 3) { unmatched.push(`${g}-${cls} ${subject} (${teacher})`); return; }
       time = "G";
+    } else if (cls !== undefined && /\(\d+\)$/.test(token) && (rowCols.get(`${where}|${g}`) ?? 0) >= 2 && !us.some((x) => x.grade === g && x.time === time && nameKey(x.subject) === nameKey(subject))) {
+      // 3학년 "A(1)": 같은 줄에 그 학년 칸이 둘 이상 적혔고(반마다 도는 과목), A타임에 같은 이름 수업이 없고, 3-1반에 같은 이름 반 수업(지정 과목 등)이 있으면 그 반.
+      // 이름이 똑같을 때만(짐작 안 함). 2026 2학기 "G(7) 논술"(한 칸만 적힘)은 G타임 선택 논술이지 3-7 지정 논술이 아니어서 이렇게 가름
+      const u = us.find((x) => x.grade === g && x.cls === cls && !x.time && x.kind !== "공강" && nameKey(x.subject) === nameKey(subject));
+      if (u) {
+        parts.set(u.key, [...(parts.get(u.key) ?? []), { teacher, hours }]);
+        return;
+      }
     }
     // 타임 수업: 칸(반)이 적힌 경우(1(G), 3학년 숫자) 그 칸만, 아니면 그 타임의 같은 과목
     const inTime = us.filter((x) => x.grade === g && x.time === time);
     if (!inTime.length) { unmatched.push(`${g}학년 ${time}타임 ${subject} (${teacher}) — ${time}타임 수업이 없음${time === "G" ? "(② 직접 만든 타임 확인)" : ""}`); return; }
     const pinned = /^\d/.test(token) && cls !== undefined;
     const pool = pinned ? inTime.filter((x) => x.col === `${g}-${cls}`) : inTime;
+    if (sec) {
+      // B1·B2: 같은 과목이 그 타임에 하나면 그것, 여럿이면 이름 끝 숫자(현대사회와 윤리1·2), 없으면 칸 순서로 몇째
+      const n = nameKey(subject);
+      const same = pool.filter((x) => nameKey(x.subject) === n || nameKey(x.subject).replace(/\d+$/, "") === n);
+      const byCol = [...same].sort((a, b) => Number(a.col?.split("-")[1]) - Number(b.col?.split("-")[1]));
+      const u = same.length === 1 ? same[0] : same.find((x) => nameKey(x.subject) === n + sec) ?? byCol[sec - 1];
+      if (u) {
+        parts.set(u.key, [...(parts.get(u.key) ?? []), { teacher, hours }]);
+        return;
+      }
+    }
     const { u, guessed: gu } = pickByName(subject, pool);
     if (!u) {
       const many = pool.filter((x) => nameKey(x.subject) === nameKey(subject));
