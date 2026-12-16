@@ -649,6 +649,18 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.ok(pi.some((i) => i.text.includes("진로 교사 없는 반 1-2")), JSON.stringify(pi));
 }
 
+// ⑤ 점검: 과목별 최소 교사 수 — 칸 10개 중 A타임 4시간이면 반 수업 칸 6개, 3반 × 4시간 = 12 → 2명
+{
+  const mk = (subject: string, target: string, hours: number, x: Partial<Unit>): Unit => ({ key: `3|1|${subject}|${target}`, grade: 3, sem: 1, kind: "지정", subject, category: "", target, hours, ...x });
+  const mu = [1, 2, 3].flatMap((k) => [mk("확통", `3-${k}`, 4, { cls: k }), mk("물리", `A·3-${k}`, 4, { kind: "선택", time: "A", col: `3-${k}` })]);
+  const mst: WeeklyYearState = { ...defaultYearState(), frame: { days: ["월", "화"], periods: { 월: 5, 화: 5 }, fixed: [], lunchAfter: 4 } };
+  const run = (assign: Record<string, string>) => precheck(mu, { ...mst, assign }, { 1: 0, 2: 0, 3: 3 }).filter((i) => i.text.includes("교사 최소"));
+  const one = run({ "3|1|확통|3-1": "갑", "3|1|확통|3-2": "갑", "3|1|확통|3-3": "갑" });
+  assert.ok(one.some((i) => i.level === "불가" && i.text.includes("12시간 ÷ 교사 한 명이 맡을 수 있는 6시간") && i.text.includes("최소 2명인데 1명")), JSON.stringify(one));
+  assert.deepEqual(run({ "3|1|확통|3-1": "갑", "3|1|확통|3-2": "갑", "3|1|확통|3-3": "을" }), []);
+  assert.ok(run({ "3|1|확통|3-1": "갑" }).some((i) => i.level === "정보" && i.text.includes("최소 2명 필요(지금 1명 배정)")));
+}
+
 
 // 압핀 시수표 내려받기: 올리기(importApin)로 다시 읽으면 교사 배정이 그대로
 {

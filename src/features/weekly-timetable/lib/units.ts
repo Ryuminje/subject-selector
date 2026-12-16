@@ -477,6 +477,21 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
       }
       const missing = us.filter((u) => !st.assign[u.key]?.trim()).length;
       if (missing) issues.push({ level: "경고", text: `${grade}학년 ${sem}학기: 교사 없는 수업 ${missing}개` });
+      // 과목별 최소 교사 수: 한 교사가 이 학년 반 수업을 맡을 수 있는 시간은 이 학년 타임이 아닌 칸 수까지
+      // (그 칸에선 모든 반이 동시에 반 수업). 예: 3학년 칸 15개, 확률과 통계 8반 × 4시간 = 32 → 3명
+      const bySubject = new Map<string, Unit[]>();
+      for (const u of us) if (u.cls && !u.band && u.kind !== "공강") bySubject.set(u.subject, [...(bySubject.get(u.subject) ?? []), u]);
+      for (const [sub, list] of bySubject) {
+        const room = Math.max(...list.map((u) => usableSlots(st, grade, u.cls!, sub).length)) - busy;
+        const total = list.reduce((a, u) => a + u.hours, 0);
+        if (room <= 0 || total <= room) continue;
+        const need = Math.ceil(total / room);
+        const ts = new Set(list.map((u) => st.assign[u.key]?.trim()).filter(Boolean));
+        const head = `${grade}학년 ${sem}학기 ${sub}: 반 ${new Set(list.map((u) => u.cls)).size}개 ${total}시간 ÷ 교사 한 명이 맡을 수 있는 ${room}시간(이 학년 타임이 아닌 칸) → 교사 최소 ${need}명`;
+        if (list.every((u) => st.assign[u.key]?.trim())) {
+          if (ts.size < need) issues.push({ level: "불가", text: `${head}인데 ${ts.size}명` });
+        } else issues.push({ level: "정보", text: `${head} 필요(지금 ${ts.size}명 배정)` });
+      }
     }
 
   // 1-2) 타임끼리: 한 학년 타임이 그 학년이 쓸 수 있는 칸을 다 채우면, 다른 학년 타임은 그 타임들 안에만 놓일 수 있다.
