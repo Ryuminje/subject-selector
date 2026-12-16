@@ -111,6 +111,17 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
   const grid = checked ? (view === "class" ? checked.byClass : checked.byTeacher) : {};
   const names = Object.keys(grid).sort((a, b) => a.localeCompare(b, "ko", { numeric: true }));
   const cur = names.includes(who) ? who : names[0] ?? "";
+  const pickBtn = (n: string) => (
+    <button
+      key={n}
+      type="button"
+      onClick={() => setWho(n)}
+      title={n}
+      className={`px-1 py-1 rounded text-sm truncate ${n === cur ? "bg-amber-500 text-white font-semibold shadow-sm" : "bg-white border border-stone-200 text-stone-700 hover:bg-amber-50"}`}
+    >
+      {n}
+    </button>
+  );
   const curFixed = view === "class" && cur ? new Set(fixedOf(state, Number(cur.split("-")[0]) as Grade, Number(cur.split("-")[1]))) : new Set<string>();
   const lines = res && cur ? cellsFor(semUnits, state, res, view, cur) : {};
   const cands = useMemo(() => (res && picked ? candidates(semUnits, state, classes, res, picked) : []), [res, picked, semUnits, state, classes]);
@@ -201,9 +212,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <button className={chip(view === "class")} onClick={() => setView("class")}>반별</button>
               <button className={chip(view === "teacher")} onClick={() => setView("teacher")}>교사별</button>
-              <select value={cur} onChange={(e) => setWho(e.target.value)} className="ml-2 px-2 py-1.5 border border-stone-300 rounded-lg text-sm bg-white">
-                {names.map((n) => <option key={n} value={n}>{view === "class" ? `${n}반` : n}</option>)}
-              </select>
+              <span className="ml-2 text-sm font-semibold text-stone-700">{view === "class" ? `${cur}반` : cur}</span>
             </div>
             <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-sm">
               {!picked ? (
@@ -246,7 +255,8 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
                 </div>
               )}
             </div>
-            <table className="w-full text-sm border-collapse table-fixed">
+            <div className="flex flex-col-reverse lg:flex-row gap-3">
+            <table className="flex-1 min-w-0 text-sm border-collapse table-fixed">
               <thead>
                 <tr><th className="w-10" />{frame.days.map((d) => <th key={d} className="py-1 text-stone-600">{d}</th>)}</tr>
               </thead>
@@ -292,6 +302,25 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
                 ))}
               </tbody>
             </table>
+            {/* 반·교사 목록: 넓은 화면에선 표 높이에 맞추고 넘치면 목록만 스크롤 */}
+            <div className="relative lg:w-56 shrink-0">
+              <div className="max-h-60 lg:max-h-none lg:absolute lg:inset-0 overflow-y-auto rounded-lg border border-stone-200 bg-stone-50/60 p-2">
+                {view === "class" ? (
+                  [1, 2, 3].map((g) => {
+                    const cs = names.filter((n) => n.startsWith(`${g}-`));
+                    return cs.length ? (
+                      <div key={g} className="mb-2 last:mb-0">
+                        <div className="text-xs font-semibold text-stone-500 mb-1">{g}학년</div>
+                        <div className="grid grid-cols-4 gap-1">{cs.map((n) => pickBtn(n))}</div>
+                      </div>
+                    ) : null;
+                  })
+                ) : (
+                  <div className="grid grid-cols-3 gap-1">{names.map((n) => pickBtn(n))}</div>
+                )}
+              </div>
+            </div>
+            </div>
             <div className="flex flex-wrap items-center gap-2 mt-4 pt-4 border-t border-stone-200">
               <button onClick={() => download("timetable")} className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-xl shadow">
                 <Download className="w-4 h-4" />시간표 엑셀(반·교사·교실)
