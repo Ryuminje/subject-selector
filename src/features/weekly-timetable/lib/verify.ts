@@ -1,7 +1,7 @@
 // 배치 결과 검사기 — 계산기(solver.ts)와 따로 만든 코드로, 수업 목록과 결과 칸만 보고 다시 셉니다.
 // 계산기가 "위반 0"이라고 해도 이 검사기가 다르게 세면 계산기 쪽 버그입니다.
 
-import { fixedAllows, fixedOf, frameSlots, notClassVisit, PRINCIPLES, specLabel, specOf, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
+import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, PRINCIPLES, specLabel, specOf, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
 import type { Issue } from "./units";
 
 export interface VerifyResult {
@@ -13,7 +13,7 @@ export interface VerifyResult {
   byTeacher: Record<string, Record<string, string[]>>;
 }
 
-type St = Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "fixedSubjects" | "assign" | "limits" | "principles">;
+type St = Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "fixedSubjects" | "assign" | "limits" | "limitGroups" | "principles">;
 
 export function verify(units: Unit[], st: St, classes: Record<Grade, number>, slots: Record<string, string[]>, times: Record<string, string[]>): VerifyResult {
   const hard: Issue[] = [];
@@ -91,7 +91,7 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
     for (const s of slots[u.key] ?? []) add(byTeacher, t, s, `${u.subject} ${u.target}`);
   }
   for (const [t, m] of Object.entries(byTeacher)) {
-    const lim = st.limits[t];
+    const lim = limitOf(st, t);
     const perDay = new Map<string, number>();
     for (const [s, v] of Object.entries(m)) {
       if (v.length > 1) hard.push({ level: "불가", text: `${t} ${s}: ${v.join(", ")} 겹침` });
@@ -130,7 +130,7 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
   if (on("teacherMaxDay")) {
     const n = st.principles.teacherMaxDay.n ?? 99;
     for (const [t, m] of Object.entries(byTeacher)) {
-      if (st.limits[t]?.maxPerDay) continue; // 교사마다 정한 최대는 위에서 반드시로 셈
+      if (limitOf(st, t)?.maxPerDay) continue; // 교사마다 정한 최대는 위에서 반드시로 셈
       const perDay = new Map<string, number>();
       for (const [s, v] of Object.entries(m)) perDay.set(dayOf(s), (perDay.get(dayOf(s)) ?? 0) + v.length);
       for (const [d, k] of perDay) if (k > n) soft.teacherMaxDay.push(`${t} ${d}요일 ${k}시간(하루 ${n}시간 넘음)`);

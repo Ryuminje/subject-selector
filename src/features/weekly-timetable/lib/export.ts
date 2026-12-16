@@ -6,7 +6,7 @@ import * as XLSX from "xlsx-js-style";
 import { fixedOf, frameSlots, specLabel, specOf, type Grade, type Placement, type Sem, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
 import { teacherOrder } from "./units";
 
-type St = Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "assign"> & Partial<Pick<WeeklyYearState, "abbr" | "homeroom">>;
+type St = Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "assign"> & Partial<Pick<WeeklyYearState, "abbr" | "homeroom" | "limitGroups">>;
 /** 한 칸에 적을 것: 위 칸(굵게)·아래 칸 */
 export interface Cell {
   top: string;
@@ -27,6 +27,7 @@ export interface ExportData {
   teachers: string[]; // 교과(군) 순(편성표에 처음 나온 순) → 이름 순
   common: Map<string, string>; // 모든 반이 같은 창체인 칸 → 모든 교사 줄에 적을 이름(목5 창체, 목7 공강 등)
   homeroomOf: Record<string, string>; // 교사 → 담임 반
+  noteOf: Record<string, string>; // 교사 → 비고(교사 묶음의 비고 말, 여럿이면 "부장·학년부")
   names: { name: string; sel: boolean; def: string }[]; // 줄임말 입력 목록(과목·공통 창체 이름)과 기본값
 }
 
@@ -146,7 +147,9 @@ export function buildExport(units: Unit[], st: St, res: Pick<Placement, "slots" 
   const homeroomOf: Record<string, string> = {};
   for (const [c, t] of Object.entries(st.homeroom ?? {})) if (t.trim()) homeroomOf[t.trim()] = homeroomOf[t.trim()] ? `${homeroomOf[t.trim()]},${c}` : c;
 
-  return { byGrade, byTeacher, byRoom, sheet1, noTeacher, fixed, twoRow, teachers, common, homeroomOf, names: [...names.values()] };
+  const noteOf: Record<string, string> = {};
+  for (const g of st.limitGroups ?? []) if (g.note?.trim()) for (const t of g.members) noteOf[t] = noteOf[t] ? `${noteOf[t]}·${g.note.trim()}` : g.note.trim();
+  return { byGrade, byTeacher, byRoom, sheet1, noTeacher, fixed, twoRow, teachers, common, homeroomOf, noteOf, names: [...names.values()] };
 }
 
 // ── 엑셀 ────────────────────────────────────────────
@@ -313,7 +316,7 @@ export function twoRowWorkbook(data: ExportData, frame: WeeklyFrame, title: stri
     put(r, n + 2, hours, { topMed: true });
     put(r, n + 3, t, { topMed: true });
     put(r, n + 4, data.homeroomOf[t] ?? "", { topMed: true });
-    put(r, n + 5, "", { topMed: true });
+    put(r, n + 5, data.noteOf[t] ?? "", { topMed: true });
     for (const c of [n + 2, n + 4, n + 5]) {
       put(r + 1, c, "");
       merge(r, c, r + 1, c);

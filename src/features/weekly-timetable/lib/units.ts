@@ -5,7 +5,7 @@ import type { DesignatedSubject, SelectedSubjectHours } from "../../../types";
 import { defaultSemesterSettings, semesterKeyOf, type SemesterSettings, type TimeAllocGradeState } from "../../time-allocation/types";
 import { bandList, computeFixedBands, totalTimes } from "../../time-allocation/lib/bands";
 import { timeLabel } from "../../time-allocation/lib/studentRows";
-import { GONGGANG, fixedAllows, fixedOf, frameSlots, notClassVisit, specOf, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type Sem, type Unit, type WeeklyYearState } from "../types";
+import { GONGGANG, fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, specOf, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type Sem, type Unit, type WeeklyYearState } from "../types";
 
 export const norm = (s: string) => s.replace(/\s/g, "").replace(/\d+$/, "");
 
@@ -579,7 +579,7 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
     for (const sem of [1, 2] as Sem[]) {
       const h = l.hours[sem];
       if (!h) continue;
-      const lim = st.limits[l.teacher];
+      const lim = limitOf(st, l.teacher);
       const blocked = new Set(lim?.blocked ?? []);
       const mine = units.filter((u) => u.sem === sem && st.assign[u.key]?.trim() === l.teacher);
       // 맡은 수업 중 하나라도 쓸 수 있는 칸

@@ -8,13 +8,13 @@
 // 방법: 빠듯한 것부터 넣는 첫 배치 → 담금질(옮기기·맞바꾸기). 반드시 지킬 것 위반은 1건에 HARD 점, 원칙은 중요도(1~3)점.
 // ponytail: 담금질 한 가지뿐. 반드시 지킬 것 위반이 band-sim 수준에서 0이 안 되면 OR-Tools(CP-SAT)로 바꿀지 사용자에게 묻기로 함.
 
-import { fixedAllows, fixedOf, frameSlots, notClassVisit, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
+import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
 
 export const HARD = 1000;
 
 export interface SolveInput {
   units: Unit[]; // 한 학기 것만
-  st: Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "fixedSubjects" | "assign" | "limits" | "principles">;
+  st: Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "fixedSubjects" | "assign" | "limits" | "limitGroups" | "principles">;
   classes: Record<Grade, number>;
   seed: number;
   iterations: number;
@@ -87,7 +87,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     if (!teacherIds.has(n)) teacherIds.set(n, teacherIds.size);
     return teacherIds.get(n)!;
   };
-  const blockedIdx = (u: Unit) => new Set(idxs(st.limits[st.assign[u.key]?.trim() ?? ""]?.blocked ?? []));
+  const blockedIdx = (u: Unit) => new Set(idxs(limitOf(st, st.assign[u.key]?.trim() ?? "")?.blocked ?? []));
   const classIds = new Map<string, number>();
   const classGrade: number[] = [];
   const isCol: boolean[] = []; // 반이 아니라 선택 타임의 칸(교실) — 분담 수업이 그 칸 안에서 시간을 나눠 씀
@@ -254,10 +254,10 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   }
   const blocked = teacherNames.map((n) => {
     const b = new Uint8Array(S);
-    idxs(st.limits[n]?.blocked ?? []).forEach((i) => (b[i] = 1));
+    idxs(limitOf(st, n)?.blocked ?? []).forEach((i) => (b[i] = 1));
     return b;
   });
-  const maxDay = teacherNames.map((n) => st.limits[n]?.maxPerDay ?? 99);
+  const maxDay = teacherNames.map((n) => limitOf(st, n)?.maxPerDay ?? 99);
   const timeTeacherSet = timeTeachers.map((ts) => [...new Set(ts)]);
   const timeBTeachers = timeB.map((bs) => [...new Set(bs.map((e) => evTeacher[e]).filter((t) => t >= 0))]);
 
@@ -629,7 +629,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
 
 /** 계산에 쓴 입력의 지문(입력이 바뀌었는지 보려는 것) */
 export function inputSig(inp: Pick<SolveInput, "units" | "st" | "classes">): string {
-  const txt = JSON.stringify([inp.units.map((u) => [u.key, u.hours, u.band ?? "", u.pin?.join() ?? "", u.hourIdx?.join() ?? "", u.timeHours ?? ""]), inp.st.frame, inp.st.classFixed, inp.st.fixedSpec ?? {}, inp.st.classFixedSpec ?? {}, inp.st.fixedSubjects, inp.st.assign, inp.st.limits, inp.st.principles, inp.classes]);
+  const txt = JSON.stringify([inp.units.map((u) => [u.key, u.hours, u.band ?? "", u.pin?.join() ?? "", u.hourIdx?.join() ?? "", u.timeHours ?? ""]), inp.st.frame, inp.st.classFixed, inp.st.fixedSpec ?? {}, inp.st.classFixedSpec ?? {}, inp.st.fixedSubjects, inp.st.assign, inp.st.limits, inp.st.principles, inp.classes, ...(inp.st.limitGroups?.length ? [inp.st.limitGroups] : [])]);
   let h = 5381;
   for (let i = 0; i < txt.length; i++) h = (Math.imul(h, 33) ^ txt.charCodeAt(i)) >>> 0;
   return h.toString(36);

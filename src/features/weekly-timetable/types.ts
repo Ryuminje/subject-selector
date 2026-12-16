@@ -71,6 +71,24 @@ export interface TeacherLimit {
   maxPerDay?: number;
 }
 
+/** 교사 묶음(부장교사 등): 든 교사 모두에게 같은 제한을 더함. 교사 제한에 옮겨 적지 않고 계산할 때마다 limitOf로 합침 */
+export interface LimitGroup extends TeacherLimit {
+  id: string;
+  name: string;
+  members: string[];
+  note?: string; // 두 줄 시간표 비고 칸에 적을 말("부장"). 비면 안 적음
+}
+
+/** 교사 한 명의 실제 제한 = 자기 제한 + 든 묶음들(불가 칸은 합침, 하루 최대는 가장 작은 값) */
+export function limitOf(st: Pick<WeeklyYearState, "limits" | "limitGroups">, t: string): TeacherLimit | undefined {
+  const own = st.limits[t];
+  const gs = (st.limitGroups ?? []).filter((g) => g.members.includes(t));
+  if (!gs.length) return own;
+  const all: TeacherLimit[] = own ? [own, ...gs] : gs;
+  const maxes = all.flatMap((l) => (l.maxPerDay ? [l.maxPerDay] : []));
+  return { blocked: [...new Set(all.flatMap((l) => l.blocked))], ...(maxes.length ? { maxPerDay: Math.min(...maxes) } : {}) };
+}
+
 export type PrincipleKey = "noTriple" | "teacherMaxDay" | "teacherClassOnce" | "classSubjectOnce" | "timeOnce" | "amPm" | "noClump";
 export interface Principle {
   on: boolean;
@@ -87,6 +105,7 @@ export interface WeeklyYearState {
   homeroom: Record<string, string>; // 반 "1-3" → 담임 교사(두 줄 시간표 내보내기의 담임 열)
   abbr: Record<string, string>; // 과목(또는 창체 이름) → 두 줄 시간표 칸에 적을 줄임말. 없으면 lib/export.ts shortName 기본값
   limits: Record<string, TeacherLimit>;
+  limitGroups?: LimitGroup[]; // 옛 저장 파일엔 없음
   principles: Record<PrincipleKey, Principle>;
   /** 교차이수 짝 → 1학기에 짝의 첫 과목을 듣는 반 번호. 없으면 앞쪽 절반 */
   cross: Record<string, number[]>;
@@ -108,7 +127,7 @@ export interface WeeklyYearState {
 }
 
 /** 학기마다 따로 저장하는 항목 */
-export const SEM_FIELDS = ["frame", "classFixed", "fixedSubjects", "fixedSpec", "classFixedSpec", "limits", "principles"] as const;
+export const SEM_FIELDS = ["frame", "classFixed", "fixedSubjects", "fixedSpec", "classFixedSpec", "limits", "limitGroups", "principles"] as const;
 export type SemSettings = Pick<WeeklyYearState, (typeof SEM_FIELDS)[number]>;
 export const pickSem = (y: WeeklyYearState) => Object.fromEntries(SEM_FIELDS.map((k) => [k, y[k]])) as SemSettings;
 /** 그 학기 설정을 위 항목에 펼친 상태 — 화면·계산은 이것만 봄 */

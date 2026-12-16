@@ -14,7 +14,7 @@ import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
 import { parseClassInfo } from "../../schedule-helper/lib/utils";
 import type { Unit } from "../types";
-import { GONGGANG, defaultYearState, fixedAllows, forSem, withSem, notClassVisit, parseSlots, withDefaults, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type WeeklyYearState } from "../types";
+import { GONGGANG, defaultYearState, fixedAllows, forSem, limitOf, withSem, notClassVisit, parseSlots, withDefaults, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type WeeklyYearState } from "../types";
 
 const d = (subject: string, cat: string, sem1: number, sem2: number, splitWith?: string[]): DesignatedSubject =>
   ({ subject, category: "기초" as DesignatedSubject["category"], detailedCategory: cat, sem1, sem2, ...(splitWith ? { isSplit: true, splitWith } : {}) });
@@ -173,6 +173,11 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.equal(tw["C5"].s.alignment.shrinkToFit, true); // 2글자 이하는 한 줄
   assert.equal(tw["!rows"]![4].hpt, 21);
   assert.equal(tw["!cols"]![2].wch, 3.6); // 교사가 적으면 과목 칸을 좁히지 않음
+  // 교사 묶음의 비고 말 → 비고 칸(여럿이면 이어 적고, 비고 말 없는 묶음은 안 적음)
+  const dg = buildExport(us, { ...st, limitGroups: [{ id: "a", name: "부장교사", members: ["갑", "을"], blocked: [], note: "부장" }, { id: "b", name: "학년", members: ["갑"], blocked: [], note: " 학년부 " }, { id: "c", name: "회의", members: ["가"], blocked: ["월1"] }] }, res, { 1: 2, 2: 0, 3: 1 });
+  assert.deepEqual(dg.noteOf, { 갑: "부장·학년부", 을: "부장" });
+  const rg = XLSX.utils.sheet_to_json<(string | number)[]>(twoRowWorkbook(dg, st.frame, "", "", "").Sheets["전체 교사 시간표"], { header: 1, defval: "" });
+  assert.deepEqual([rg[4][10], rg[6][10], rg[8][10]], ["부장·학년부", "부장", ""]);
   const many = twoRowWorkbook({ ...d, teachers: Array.from({ length: 48 }, (_, i) => `t${i}`) }, { ...st.frame, days: ["월", "화", "수", "목", "금"], periods: { 월: 7, 화: 7, 수: 6, 목: 7, 금: 7 } }, "", "", "");
   assert.equal(many.Sheets["전체 교사 시간표"]["!cols"]![2].wch, 3.9); // 48명·34칸: A4 세로 한 장 비율(엑셀로 확인한 값)
   assert.deepEqual(["국", "통국어", "독서와 작문", "공강", "G심리학2", "G사회와2", "G심리"].map(cellText), ["국", "통국\n어", "독서\n와작", "공강", "G심리\n학2", "G사회\n와2", "G심리"]);
@@ -544,6 +549,13 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   const s2 = { ...st, principles: { ...st.principles, teacherMaxDay: { on: true, weight: 2 as const, n: 2 } } };
   assert.equal(verify(us, s2, cls, slots, {}).soft.teacherMaxDay.length, 1); // 을 월 3시간
   assert.equal(verify(us, { ...s2, limits: { 을: { blocked: [], maxPerDay: 3 } } }, cls, slots, {}).soft.teacherMaxDay.length, 0); // 교사별 최대가 있으면 그것만
+  // 교사 묶음: 묶음 제한이 든 교사에게 더해짐(계속 연결 — 교사 제한엔 안 적힘)
+  const grp = { id: "g", name: "부장", members: ["을"], blocked: ["월1", "월2", "월3", "월4", "월5", "월6", "월7"], maxPerDay: 3 };
+  assert.deepEqual(limitOf({ limits: { 을: { blocked: ["화1", "월1"], maxPerDay: 5 } }, limitGroups: [grp] }, "을"), { blocked: ["화1", "월1", "월2", "월3", "월4", "월5", "월6", "월7"], maxPerDay: 3 });
+  assert.equal(limitOf({ limits: {}, limitGroups: [grp] }, "갑"), undefined);
+  assert.equal(verify(us, { ...s2, limitGroups: [{ ...grp, blocked: [] }] }, cls, slots, {}).soft.teacherMaxDay.length, 0); // 묶음 하루 최대도 교사별 최대
+  assert.ok(verify(us, { ...st, limitGroups: [grp] }, cls, slots, {}).hard.some((h) => h.text.startsWith("을 월") && h.text.includes("수업 불가 칸")));
+  assert.ok(!verify(us, st, cls, slots, {}).hard.some((h) => h.text.includes("수업 불가 칸")));
   // 공강·진로는 같은 반 두 번에서 빼기
   const sv = { ...slots, "1|1|국어|1-1": ["월1", "화5"], "1|1|진로|1-1": ["월6"], "1|1|수학|1-1": ["화1", "수1", "목1"] };
   assert.equal(verify(us, st, cls, sv, {}).soft.teacherClassOnce.length, 0); // 갑 월: 국어 + 진로

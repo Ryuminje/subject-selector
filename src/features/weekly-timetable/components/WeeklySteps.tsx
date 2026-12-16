@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
-import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type CustomTime, type FixedSpec, type Grade, type Sem, type SemSettings, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
+import { PRINCIPLES, frameSlots, limitOf, slotName, specLabel, specOf, type CustomTime, type LimitGroup, type FixedSpec, type Grade, type Sem, type SemSettings, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
 import { crossGroups, crossKey, defaultFirstHalf, hourLabel, makeExtras, parseCustomTime, sortForAssign, subjectKey, unitShares } from "../lib/units";
 import { apinRows, exportApin, exportTemplate, importApin, importHoursTable, importWorkbook, gapKind, type GapReport } from "../lib/excel";
 
@@ -922,69 +922,165 @@ export function LimitsStep({ api }: { api: WeeklyApi }) {
   const lim = state.limits[t] ?? { blocked: [] };
   const setLim = (fn: (l: typeof lim) => typeof lim) => update((s) => ({ ...s, limits: { ...s.limits, [t]: fn(s.limits[t] ?? { blocked: [] }) } }));
   const load = loads.find((l) => l.teacher === t);
-  const withLimits = teachers.filter((x) => state.limits[x]?.blocked.length || state.limits[x]?.maxPerDay);
+  const groups = state.limitGroups ?? [];
+  const withLimits = teachers.filter((x) => limitOf(state, x)?.blocked.length || limitOf(state, x)?.maxPerDay);
+  const myGroups = groups.filter((g) => g.members.includes(t));
+  // 묶음 때문에 막힌 칸 → 묶음 이름(교사 화면에서는 못 풂)
+  const groupHit = (s: string) => myGroups.filter((g) => g.blocked.includes(s)).map((g) => g.name).join("·");
 
   return (
-    <div className="grid lg:grid-cols-[auto_1fr] gap-5">
-      <div className={card}>
-        <CopyOtherSem api={api} keys={["limits"]} what="교사 제한" />
-        <div className="flex flex-wrap items-center gap-2 mb-4">
-          <select value={t} onChange={(e) => setWho(e.target.value)} className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm bg-white">
-            {!teachers.length && <option value="">교사 없음 — ③에서 먼저 배정하세요</option>}
-            {teachers.map((x) => <option key={x} value={x}>{x}</option>)}
-          </select>
-          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="새 교사 이름" className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm w-32" />
-          <button
-            className="px-3 py-1.5 rounded-lg text-sm bg-stone-100 hover:bg-stone-200 border border-stone-300"
-            onClick={() => {
-              const n = newName.trim();
-              if (!n) return;
-              update((s) => ({ ...s, limits: { ...s.limits, [n]: s.limits[n] ?? { blocked: [] } } }));
-              setWho(n);
-              setNewName("");
-            }}
-          >추가</button>
-        </div>
-        {t && (
-          <>
-            <p className="text-sm text-stone-600 mb-3">
-              <b className="text-stone-800">{t}</b> — 수업 불가 칸을 누르세요.
-              {load && <> {api.sem}학기 시수 {load.hours[api.sem]}</>}
-            </p>
-            <SlotGrid
-              frame={state.frame} marked={new Set(lim.blocked)} dim={new Set(state.frame.fixed)} dimText={(s) => cellText(state.fixedSpec[s] ?? EMPTY_SPEC)} markClass="bg-rose-500 text-white"
-              onToggle={(s) => setLim((l) => ({ ...l, blocked: l.blocked.includes(s) ? l.blocked.filter((x) => x !== s) : [...l.blocked, s] }))}
-            />
-            <label className="flex items-center gap-2 mt-4 text-sm text-stone-700">
-              하루 최대
-              <input
-                type="number" min={1} max={10} className={numBox} value={lim.maxPerDay ?? ""} placeholder="없음"
-                onChange={(e) => setLim((l) => ({ ...l, maxPerDay: e.target.value ? Number(e.target.value) : undefined }))}
+    <div className="grid lg:grid-cols-[auto_1fr] gap-5 items-start">
+      <div className="space-y-5">
+        <div className={card}>
+          <CopyOtherSem api={api} keys={["limits", "limitGroups"]} what="교사 제한·묶음" />
+          <div className="flex flex-wrap items-center gap-2 mb-4">
+            <select value={t} onChange={(e) => setWho(e.target.value)} className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm bg-white">
+              {!teachers.length && <option value="">교사 없음 — ③에서 먼저 배정하세요</option>}
+              {teachers.map((x) => <option key={x} value={x}>{x}</option>)}
+            </select>
+            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="새 교사 이름" className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm w-32" />
+            <button
+              className="px-3 py-1.5 rounded-lg text-sm bg-stone-100 hover:bg-stone-200 border border-stone-300"
+              onClick={() => {
+                const n = newName.trim();
+                if (!n) return;
+                update((s) => ({ ...s, limits: { ...s.limits, [n]: s.limits[n] ?? { blocked: [] } } }));
+                setWho(n);
+                setNewName("");
+              }}
+            >추가</button>
+          </div>
+          {t && (
+            <>
+              <p className="text-sm text-stone-600 mb-3">
+                <b className="text-stone-800">{t}</b> — 수업 불가 칸을 누르세요.
+                {load && <> {api.sem}학기 시수 {load.hours[api.sem]}</>}
+              </p>
+              {myGroups.length > 0 && (
+                <p className="text-xs text-violet-800 mb-2">
+                  묶음: {myGroups.map((g) => g.name).join(", ")} — 보라색 칸은 묶음에서 막은 칸이라 아래 &lsquo;교사 묶음&rsquo;에서 고칩니다.
+                </p>
+              )}
+              <SlotGrid
+                frame={state.frame} marked={new Set(lim.blocked)} dim={new Set(state.frame.fixed)} dimText={(s) => cellText(state.fixedSpec[s] ?? EMPTY_SPEC)} markClass="bg-rose-500 text-white"
+                look={(s) => (!state.frame.fixed.includes(s) && groupHit(s) ? { text: groupHit(s), cls: "bg-violet-500 text-white cursor-not-allowed", title: `${groupHit(s)} 묶음에서 막은 칸` } : undefined)}
+                onToggle={(s) => !groupHit(s) && setLim((l) => ({ ...l, blocked: l.blocked.includes(s) ? l.blocked.filter((x) => x !== s) : [...l.blocked, s] }))}
               />
-              시간
-            </label>
-          </>
-        )}
+              <label className="flex items-center gap-2 mt-4 text-sm text-stone-700">
+                하루 최대
+                <input
+                  type="number" min={1} max={10} className={numBox} value={lim.maxPerDay ?? ""} placeholder="없음"
+                  onChange={(e) => setLim((l) => ({ ...l, maxPerDay: e.target.value ? Number(e.target.value) : undefined }))}
+                />
+                시간
+                {limitOf(state, t)?.maxPerDay !== lim.maxPerDay && <span className="text-xs text-violet-800">(묶음 때문에 {limitOf(state, t)?.maxPerDay}시간)</span>}
+              </label>
+            </>
+          )}
+        </div>
+        <GroupCard api={api} />
       </div>
       <div className={card}>
         <h3 className="font-bold text-stone-800 mb-3">제한이 있는 교사 {withLimits.length}명</h3>
-        <p className="text-sm text-stone-500 mb-3">수업교체 도우미의 &lsquo;교체 불가 시간&rsquo;은 뜻이 달라(교체만 막음) 여기로 가져오지 않습니다.</p>
+        <p className="text-sm text-stone-500 mb-3">수업교체 도우미의 &lsquo;교체 불가 시간&rsquo;은 뜻이 달라(교체만 막음) 여기로 가져오지 않습니다. 불가 칸·하루 최대는 묶음까지 합친 값입니다.</p>
         <table className="w-full text-sm">
-          <thead><tr className="text-stone-600 border-b border-stone-200"><th className="text-left py-1.5">교사</th><th className="text-left">불가 칸</th><th className="text-left">하루 최대</th><th /></tr></thead>
+          <thead><tr className="text-stone-600 border-b border-stone-200"><th className="text-left py-1.5">교사</th><th className="text-left">불가 칸</th><th className="text-left">하루 최대</th><th className="text-left">묶음</th><th /></tr></thead>
           <tbody>
             {withLimits.map((x) => (
               <tr key={x} className="border-b border-stone-100">
                 <td className="py-1.5"><button className="text-amber-700 hover:underline" onClick={() => setWho(x)}>{x}</button></td>
-                <td className="text-stone-600">{state.limits[x].blocked.length}칸</td>
-                <td>{state.limits[x].maxPerDay ?? "—"}</td>
+                <td className="text-stone-600">{limitOf(state, x)?.blocked.length ?? 0}칸</td>
+                <td>{limitOf(state, x)?.maxPerDay ?? "—"}</td>
+                <td className="text-violet-800">{groups.filter((g) => g.members.includes(x)).map((g) => g.name).join(", ")}</td>
                 <td className="text-right">
-                  <button className="text-xs text-stone-500 hover:text-rose-700" onClick={() => update((s) => { const l = { ...s.limits }; delete l[x]; return { ...s, limits: l }; })}>지우기</button>
+                  {state.limits[x] && (
+                    <button className="text-xs text-stone-500 hover:text-rose-700" onClick={() => update((s) => { const l = { ...s.limits }; delete l[x]; return { ...s, limits: l }; })}>지우기</button>
+                  )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+/** ④ 교사 묶음: 부장교사처럼 여러 교사에게 같은 제한. 교사 제한에 옮겨 적지 않으므로 묶음을 고치면 든 교사 모두에게 바로 반영 */
+function GroupCard({ api }: { api: WeeklyApi }) {
+  const { state, update, teachers } = api;
+  const groups = state.limitGroups ?? [];
+  const [gid, setGid] = useState("");
+  const [newName, setNewName] = useState("");
+  const g = groups.find((x) => x.id === gid) ?? groups[0];
+  const setG = (fn: (x: LimitGroup) => LimitGroup) => g && update((s) => ({ ...s, limitGroups: (s.limitGroups ?? []).map((x) => (x.id === g.id ? fn(x) : x)) }));
+  const names = [...new Set([...teachers, ...(g?.members ?? [])])];
+
+  return (
+    <div className={card}>
+      <h3 className="font-bold text-stone-800 mb-1">교사 묶음</h3>
+      <p className="text-xs text-stone-500 mb-3 max-w-md">부장교사처럼 여러 교사에게 같은 불가 칸을 줄 때 씁니다. 묶음을 고치면 든 교사 모두에게 바로 반영됩니다.</p>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        {groups.length > 0 && (
+          <select value={g?.id ?? ""} onChange={(e) => setGid(e.target.value)} className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm bg-white">
+            {groups.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.members.length}명)</option>)}
+          </select>
+        )}
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="새 묶음 이름" className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm w-32" />
+        <button
+          className="px-3 py-1.5 rounded-lg text-sm bg-stone-100 hover:bg-stone-200 border border-stone-300"
+          onClick={() => {
+            const n = newName.trim();
+            if (!n) return;
+            const id = `${Date.now()}`;
+            update((s) => ({ ...s, limitGroups: [...(s.limitGroups ?? []), { id, name: n, members: [], blocked: [] }] }));
+            setGid(id);
+            setNewName("");
+          }}
+        >추가</button>
+        {g && (
+          <button
+            className="text-xs text-stone-500 hover:text-rose-700"
+            onClick={() => window.confirm(`'${g.name}' 묶음을 지울까요? 든 교사들의 묶음 제한이 풀립니다.`) && update((s) => ({ ...s, limitGroups: (s.limitGroups ?? []).filter((x) => x.id !== g.id) }))}
+          >이 묶음 지우기</button>
+        )}
+      </div>
+      {g && (
+        <>
+          <div className="flex flex-wrap items-center gap-3 mb-3 text-sm text-stone-700">
+            <label className="flex items-center gap-1.5">이름 <input value={g.name} onChange={(e) => setG((x) => ({ ...x, name: e.target.value }))} className="px-2 py-1 border border-stone-300 rounded-lg w-28" /></label>
+            <label className="flex items-center gap-1.5">
+              두 줄 시간표 비고 <input value={g.note ?? ""} onChange={(e) => setG((x) => ({ ...x, note: e.target.value }))} placeholder="예: 부장" className="px-2 py-1 border border-stone-300 rounded-lg w-20" />
+            </label>
+          </div>
+          <p className="text-xs text-stone-500 mb-1.5">든 교사 {g.members.length}명 — 눌러서 넣고 뺍니다.</p>
+          <div className="flex flex-wrap gap-1.5 mb-4 max-w-md">
+            {names.map((x) => {
+              const on = g.members.includes(x);
+              return (
+                <button
+                  key={x}
+                  onClick={() => setG((y) => ({ ...y, members: on ? y.members.filter((m) => m !== x) : [...y.members, x] }))}
+                  className={`px-2 py-0.5 rounded-full text-xs border ${on ? "bg-violet-600 text-white border-violet-600" : "bg-white text-stone-600 border-stone-300 hover:bg-violet-50"}`}
+                >{x}</button>
+              );
+            })}
+          </div>
+          <p className="text-sm text-stone-600 mb-2">묶음 전체의 수업 불가 칸</p>
+          <SlotGrid
+            frame={state.frame} marked={new Set(g.blocked)} dim={new Set(state.frame.fixed)} dimText={(s) => cellText(state.fixedSpec[s] ?? EMPTY_SPEC)} markClass="bg-violet-500 text-white"
+            onToggle={(s) => setG((x) => ({ ...x, blocked: x.blocked.includes(s) ? x.blocked.filter((y) => y !== s) : [...x.blocked, s] }))}
+          />
+          <label className="flex items-center gap-2 mt-4 text-sm text-stone-700">
+            하루 최대
+            <input
+              type="number" min={1} max={10} className={numBox} value={g.maxPerDay ?? ""} placeholder="없음"
+              onChange={(e) => setG((x) => ({ ...x, maxPerDay: e.target.value ? Number(e.target.value) : undefined }))}
+            />
+            시간
+          </label>
+        </>
+      )}
     </div>
   );
 }
