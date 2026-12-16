@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
-import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type CustomTime, type ExtraSubject, type FixedSpec, type Grade, type Sem, type SemSettings, type Unit, type WeeklyFrame } from "../types";
+import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type CustomTime, type ExtraSubject, type FixedSpec, type Grade, type Sem, type SemSettings, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
 import { crossGroups, crossKey, defaultFirstHalf, hourLabel, parseCustomTime, sortForAssign, subjectKey, unitShares } from "../lib/units";
 import { apinRows, exportApin, exportTemplate, importApin, importHoursTable, importWorkbook, gapKind, type GapReport } from "../lib/excel";
 
@@ -149,9 +149,10 @@ function SpecLegend({ perClass }: { perClass?: boolean }) {
 /** 칸 선택 창에서 고른 것: 고정 칸 내용, 수업 칸(고정 아님), 기본 따름(반별 화면) */
 type SlotPick = FixedSpec | "수업" | "기본";
 
-function SpecPicker({ slot, cur, base, subjects, onPick, close }: { slot: string; cur: SlotPick; base?: string; subjects: string[]; onPick: (p: SlotPick) => void; close: () => void }) {
-  const kind = typeof cur === "string" ? cur : cur.kind;
-  const sp = typeof cur === "string" ? undefined : cur;
+function SpecPicker({ slot, cur, base, subjects, onPick, close }: { slot: string; cur: SlotPick | null; base?: string; subjects: string[]; onPick: (p: SlotPick) => void; close: () => void }) {
+  // cur null = 학년 전체를 고쳤는데 반마다 달라 지금 값이 하나가 아님
+  const kind = cur === null ? "" : typeof cur === "string" ? cur : cur.kind;
+  const sp = cur === null || typeof cur === "string" ? undefined : cur;
   const pick = (p: SlotPick, stay = false) => { onPick(p); if (!stay) close(); };
   const opt = (k: string, label: string, hint: string, p: SlotPick, stay = false) => (
     <button
@@ -263,74 +264,95 @@ export function FrameStep({ api }: { api: WeeklyApi }) {
   );
 }
 
-/** 반별 고정 칸: 고른 반만 기본 고정 칸과 다르게 */
+/** 반별 고정 칸: 고른 반만(또는 학년 전체 반을 한꺼번에) 기본 고정 칸과 다르게. cls 0 = 학년 전체 */
 function ClassFixedCard({ api }: { api: WeeklyApi }) {
   const { state, update, classes, units } = api;
   const [grade, setGrade] = useState<Grade>(1);
   const [cls, setCls] = useState(1);
-  const key = `${grade}-${cls}`;
-  const own = state.classFixed[key];
-  const cur = new Set(own ?? state.frame.fixed);
-  const ownSpec = state.classFixedSpec[key] ?? {};
+  const all = cls === 0;
+  const keyOf = (c: number) => `${grade}-${c}`;
+  const clsList = Array.from({ length: classes[grade] }, (_, i) => i + 1);
+  const targets = all ? clsList : [cls]; // 고치는 반들
+  const key = all ? `${grade}학년 전체` : keyOf(cls);
   const isChanged = (k: string) => !!state.classFixed[k] || Object.keys(state.classFixedSpec[k] ?? {}).length > 0;
   const changed = [...new Set([...Object.keys(state.classFixed), ...Object.keys(state.classFixedSpec)])].filter(isChanged).sort();
   const defFixed = new Set(state.frame.fixed);
   // 기본 따름 → 고정 여부·내용 모두 기본대로 / 수업 칸 → 이 반만 고정 풀기 / 그 밖 → 이 반만 그 내용으로.
   // 고정 칸 목록이 기본과 같아지면 반별 목록은 지웁니다(“따로 정함” 표시가 남지 않게).
-  const pick = (s: string, p: SlotPick) =>
-    update((st) => {
-      const def = st.frame.fixed;
-      const base = st.classFixed[key] ?? def;
-      const want = p === "기본" ? def.includes(s) : p !== "수업";
-      const list = want === base.includes(s) ? base : want ? [...base, s] : base.filter((x) => x !== s);
-      const cf = { ...st.classFixed };
-      if (list.length === def.length && list.every((x) => def.includes(x))) delete cf[key];
-      else cf[key] = list;
-      const sp = { ...(st.classFixedSpec[key] ?? {}) };
-      if (typeof p === "string") delete sp[s];
-      else sp[s] = p;
-      const cfs = { ...st.classFixedSpec };
-      if (Object.keys(sp).length) cfs[key] = sp;
-      else delete cfs[key];
-      return { ...st, classFixed: cf, classFixedSpec: cfs };
-    });
-  const curPick = (s: string): SlotPick =>
-    ownSpec[s] ?? (cur.has(s) === defFixed.has(s) ? "기본" : cur.has(s) ? specOf(state, grade, cls, s) : "수업");
-  const baseText = (s: string) => (defFixed.has(s) ? cellText(state.fixedSpec[s] ?? EMPTY_SPEC) : "수업 칸");
-  const look = (s: string): CellLook | undefined =>
-    cur.has(s)
-      ? specLook(specOf(state, grade, cls, s), !!ownSpec[s] || !defFixed.has(s))
+  const pickOne = (st: WeeklyYearState, k: string, s: string, p: SlotPick): WeeklyYearState => {
+    const def = st.frame.fixed;
+    const base = st.classFixed[k] ?? def;
+    const want = p === "기본" ? def.includes(s) : p !== "수업";
+    const list = want === base.includes(s) ? base : want ? [...base, s] : base.filter((x) => x !== s);
+    const cf = { ...st.classFixed };
+    if (list.length === def.length && list.every((x) => def.includes(x))) delete cf[k];
+    else cf[k] = list;
+    const sp = { ...(st.classFixedSpec[k] ?? {}) };
+    if (typeof p === "string") delete sp[s];
+    else sp[s] = p;
+    const cfs = { ...st.classFixedSpec };
+    if (Object.keys(sp).length) cfs[k] = sp;
+    else delete cfs[k];
+    return { ...st, classFixed: cf, classFixedSpec: cfs };
+  };
+  const pick = (s: string, p: SlotPick) => update((st) => targets.reduce((acc, c) => pickOne(acc, keyOf(c), s, p), st));
+  const curOf = (c: number) => new Set(state.classFixed[keyOf(c)] ?? state.frame.fixed);
+  const pickOf = (c: number, s: string): SlotPick => {
+    const cur = curOf(c);
+    return state.classFixedSpec[keyOf(c)]?.[s] ?? (cur.has(s) === defFixed.has(s) ? "기본" : cur.has(s) ? specOf(state, grade, c, s) : "수업");
+  };
+  const lookOf = (c: number, s: string): CellLook | undefined =>
+    curOf(c).has(s)
+      ? specLook(specOf(state, grade, c, s), !!state.classFixedSpec[keyOf(c)]?.[s] || !defFixed.has(s))
       : defFixed.has(s)
         ? { text: "수업", cls: "bg-white text-stone-600 ring-2 ring-inset ring-sky-400", title: "기본은 고정 칸인데 이 반만 수업 칸" }
         : undefined;
-  const reset = (k: string) =>
+  // 학년 전체: 모든 반이 같으면 그 값, 다르면 "반마다 다름"
+  const same = (s: string) => new Set(targets.map((c) => JSON.stringify(pickOf(c, s)))).size === 1;
+  const curPick = (s: string): SlotPick | null => (same(s) ? pickOf(targets[0], s) : null);
+  const look = (s: string): CellLook | undefined =>
+    same(s) ? lookOf(targets[0], s) : { text: "반마다 다름", cls: "bg-stone-100 text-stone-500 italic", title: "이 학년 반들의 내용이 서로 다름 — 고르면 모든 반이 같아짐" };
+  const baseText = (s: string) => (defFixed.has(s) ? cellText(state.fixedSpec[s] ?? EMPTY_SPEC) : "수업 칸");
+  const subjects = [...new Set(targets.flatMap((c) => pinnable(units, grade, c)))].sort((a, b) => a.localeCompare(b, "ko"));
+  const reset = (ks: string[]) =>
     update((st) => {
       const m = { ...st.classFixed };
       const sp = { ...st.classFixedSpec };
-      delete m[k];
-      delete sp[k];
+      for (const k of ks) {
+        delete m[k];
+        delete sp[k];
+      }
       return { ...st, classFixed: m, classFixedSpec: sp };
     });
+  const own = all ? undefined : state.classFixed[key];
+  const nChanged = targets.filter((c) => isChanged(keyOf(c))).length;
   return (
     <div className={card}>
       <h3 className="font-bold text-stone-800 mb-1">반별 고정 칸</h3>
-      <p className="text-sm text-stone-500 mb-3">반을 고르고 칸을 눌러 그 반만 다르게 정합니다(&lsquo;기본 따름&rsquo;을 고르면 되돌아감). 선택과목 타임은 학년 전체가 함께 움직이므로 그 학년 어느 반이라도 고정 칸인 칸에는 놓지 않습니다.</p>
+      <p className="text-sm text-stone-500 mb-3">반을 고르고 칸을 눌러 그 반만 다르게 정합니다(&lsquo;기본 따름&rsquo;을 고르면 되돌아감). &lsquo;학년 전체&rsquo;를 고르면 그 학년 모든 반이 한꺼번에 바뀝니다. 선택과목 타임은 학년 전체가 함께 움직이므로 그 학년 어느 반이라도 고정 칸인 칸에는 놓지 않습니다.</p>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         {([1, 2, 3] as Grade[]).map((g) => <button key={g} className={chip(grade === g)} onClick={() => { setGrade(g); setCls(1); }}>{g}학년</button>)}
       </div>
       <div className="flex flex-wrap items-center gap-1.5 mb-3">
-        {Array.from({ length: classes[grade] }, (_, i) => i + 1).map((c) => (
-          <button key={c} className={`${chip(cls === c)} ${isChanged(`${grade}-${c}`) ? "ring-2 ring-sky-300" : ""}`} onClick={() => setCls(c)}>{grade}-{c}</button>
+        <button className={chip(all)} onClick={() => setCls(0)}>학년 전체</button>
+        {clsList.map((c) => (
+          <button key={c} className={`${chip(cls === c)} ${isChanged(keyOf(c)) ? "ring-2 ring-sky-300" : ""}`} onClick={() => setCls(c)}>{grade}-{c}</button>
         ))}
       </div>
       <SlotGrid
         frame={state.frame} look={look}
-        pop={(s, close) => <SpecPicker slot={`${key}반 ${s}`} cur={curPick(s)} base={baseText(s)} subjects={pinnable(units, grade, cls)} onPick={(p) => pick(s, p)} close={close} />}
+        pop={(s, close) => <SpecPicker slot={`${all ? key : `${key}반`} ${s}`} cur={curPick(s)} base={baseText(s)} subjects={subjects} onPick={(p) => pick(s, p)} close={close} />}
       />
       <SpecLegend perClass />
       <div className="flex flex-wrap items-center gap-2 mt-3 text-sm">
-        <span className="text-stone-700">{key}반: {isChanged(key) ? <b className="text-sky-700">따로 정함{own ? `(${own.length}칸)` : "(내용만)"}</b> : "기본과 같음"}</span>
-        {isChanged(key) && <button className="px-2 py-1 rounded-lg border border-stone-300 hover:bg-stone-50" onClick={() => reset(key)}>기본으로 되돌리기</button>}
+        {all ? (
+          <span className="text-stone-700">{key}: {nChanged ? <b className="text-sky-700">따로 정한 반 {nChanged}개</b> : "모든 반이 기본과 같음"}</span>
+        ) : (
+          <span className="text-stone-700">{key}반: {isChanged(key) ? <b className="text-sky-700">따로 정함{own ? `(${own.length}칸)` : "(내용만)"}</b> : "기본과 같음"}</span>
+        )}
+        {nChanged > 0 && (
+          <button className="px-2 py-1 rounded-lg border border-stone-300 hover:bg-stone-50" onClick={() => reset(targets.map(keyOf))}>{all ? "학년 전체 기본으로 되돌리기" : "기본으로 되돌리기"}</button>
+        )}
       </div>
       {changed.length > 0 && (
         <p className="mt-2 text-xs text-stone-500">따로 정한 반: {changed.map((k) => <button key={k} className="mr-2 text-sky-700 hover:underline" onClick={() => { const [g, c] = k.split("-").map(Number); setGrade(g as Grade); setCls(c); }}>{k}</button>)}</p>
