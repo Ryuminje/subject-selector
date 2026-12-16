@@ -5,8 +5,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
-import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type CustomTime, type ExtraSubject, type FixedSpec, type Grade, type Sem, type SemSettings, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
-import { crossGroups, crossKey, defaultFirstHalf, hourLabel, parseCustomTime, sortForAssign, subjectKey, unitShares } from "../lib/units";
+import { PRINCIPLES, frameSlots, slotName, specLabel, specOf, type CustomTime, type FixedSpec, type Grade, type Sem, type SemSettings, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
+import { crossGroups, crossKey, defaultFirstHalf, hourLabel, makeExtras, parseCustomTime, sortForAssign, subjectKey, unitShares } from "../lib/units";
 import { apinRows, exportApin, exportTemplate, importApin, importHoursTable, importWorkbook, gapKind, type GapReport } from "../lib/excel";
 
 const card = "bg-white/90 border border-stone-200 rounded-2xl shadow-sm p-5";
@@ -541,23 +541,23 @@ function CustomTimesCard({ api, grade, sem }: { api: WeeklyApi; grade: Grade; se
 /** ② 수업 직접 추가: 편성표·타임 배정에 없는 반별 수업. 지정 과목처럼 반마다 하나씩 생김 */
 function ExtraSubjectsCard({ api, grade: g0, onRemove }: { api: WeeklyApi; grade: Grade; onRemove: (g: Grade, subj: string) => void }) {
   const { units, state, update, classes } = api;
-  const [g, setG] = useState<Grade>(g0);
+  const [g, setG] = useState<Grade | 0>(g0); // 0 = 전 학년(학년마다 하나씩, 반은 학년 전체)
   const [name, setName] = useState("");
   const [cat, setCat] = useState("");
   const [h1, setH1] = useState(1);
   const [h2, setH2] = useState(1);
   const [cls, setCls] = useState<number[]>([]);
-  const n = classes[g];
+  const n = g ? classes[g] : 0;
   const nm = name.trim();
-  // 같은 학년의 다른 직접 추가 과목, 또는 시수를 넣은 학기에 같은 이름 수업이 있으면 안 됨(다른 학기에만 있으면 됨)
-  const clash = (grade: Grade, subj: string) =>
-    units.some((u) => u.grade === grade && u.kind !== "추가" && (u.sem === 1 ? h1 : h2) > 0 && u.subject.replace(/\s/g, "") === subj.replace(/\s/g, "")) ||
-    state.extraSubjects.some((x) => x.grade === grade && x.subject.trim().replace(/\s/g, "") === subj.replace(/\s/g, ""));
-  const err = !nm ? "" : nm === "공강" ? "‘공강’은 ① 고정 칸 내용에서 정합니다." : clash(g, nm) ? `${g}학년 시수를 넣은 학기에 이미 있는 과목입니다.` : !(h1 > 0 || h2 > 0) ? "두 학기 시수가 모두 0입니다." : "";
+  // 같은 학년의 다른 직접 추가 과목, 또는 시수를 넣은 학기에 같은 이름 수업이 있는 학년은 건너뜀(다른 학기에만 있으면 됨)
+  const make = (id: string) => makeExtras(g ? [g] : [1, 2, 3], { subject: nm, category: cat.trim(), hours: { 1: Math.max(0, h1), 2: Math.max(0, h2) }, classes: [...cls].sort((a, b) => a - b) }, units, state.extraSubjects, id);
+  const made = make("");
+  const err = !nm ? "" : nm === "공강" ? "‘공강’은 ① 고정 칸 내용에서 정합니다." : !made.added.length ? (g ? `${g}학년 시수를 넣은 학기에 이미 있는 과목입니다.` : "세 학년 모두 이미 있는 과목입니다.") : !(h1 > 0 || h2 > 0) ? "두 학기 시수가 모두 0입니다." : "";
+  const skipNote = nm && !err && made.skipped.length ? `${made.skipped.map((x) => `${x}학년`).join("·")}은 이미 있어 건너뜁니다.` : "";
   const add = () => {
     if (!nm || err) return;
-    const x: ExtraSubject = { id: `${Date.now()}`, grade: g, subject: nm, category: cat.trim(), hours: { 1: Math.max(0, h1), 2: Math.max(0, h2) }, classes: [...cls].sort((a, b) => a - b) };
-    update((s) => ({ ...s, extraSubjects: [...s.extraSubjects, x] }));
+    const added = make(`${Date.now()}`).added;
+    update((s) => ({ ...s, extraSubjects: [...s.extraSubjects, ...added] }));
     setName("");
     setCat("");
     setCls([]);
@@ -574,6 +574,7 @@ function ExtraSubjectsCard({ api, grade: g0, onRemove }: { api: WeeklyApi; grade
         <label className="text-sm text-stone-700">학년<br />
           <select className={box} value={g} onChange={(e) => { setG(Number(e.target.value) as Grade); setCls([]); }}>
             {([1, 2, 3] as Grade[]).map((x) => <option key={x} value={x}>{x}학년</option>)}
+            <option value={0}>전 학년</option>
           </select>
         </label>
         <label className="text-sm text-stone-700">과목<br /><input className={`${box} w-40`} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="예: 보건" /></label>
@@ -584,12 +585,19 @@ function ExtraSubjectsCard({ api, grade: g0, onRemove }: { api: WeeklyApi; grade
       </div>
       <div className="flex flex-wrap items-center gap-1.5 mt-3">
         <span className="text-sm text-stone-600 mr-1">대상 반:</span>
-        <button className={chip(!cls.length)} onClick={() => setCls([])}>전체 {n}반</button>
-        {Array.from({ length: n }, (_, i) => i + 1).map((c) => (
-          <button key={c} className={chip(cls.includes(c))} onClick={() => setCls((v) => (v.includes(c) ? v.filter((x) => x !== c) : [...v, c]))}>{g}-{c}</button>
-        ))}
+        {g ? (
+          <>
+            <button className={chip(!cls.length)} onClick={() => setCls([])}>전체 {n}반</button>
+            {Array.from({ length: n }, (_, i) => i + 1).map((c) => (
+              <button key={c} className={chip(cls.includes(c))} onClick={() => setCls((v) => (v.includes(c) ? v.filter((x) => x !== c) : [...v, c]))}>{g}-{c}</button>
+            ))}
+          </>
+        ) : (
+          <span className="text-sm text-stone-500">학년마다 전체 반 ({([1, 2, 3] as Grade[]).map((x) => `${x}학년 ${classes[x]}반`).join(" · ")}) — 학년마다 한 줄씩 생겨 따로 고칠 수 있습니다</span>
+        )}
       </div>
       {err && <p className="mt-2 text-sm text-rose-700">{err}</p>}
+      {skipNote && <p className="mt-2 text-sm text-amber-700">{skipNote}</p>}
       {list.length > 0 && (
         <table className="mt-4 text-sm border-collapse">
           <thead>

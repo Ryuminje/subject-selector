@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import type { DesignatedSubject, SelectedSubjectHours } from "../../../types";
 import type { SemesterSettings } from "../../time-allocation/types";
-import { applyFixed, buildUnits, parseCustomTime, parseShares, precheck, sortForAssign, splitUnits, teacherLoads, wholeGradeElectives } from "./units";
+import { applyFixed, buildUnits, makeExtras, parseCustomTime, parseShares, precheck, sortForAssign, splitUnits, teacherLoads, wholeGradeElectives } from "./units";
 import { solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
@@ -300,6 +300,15 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   const ex = us.filter((u) => u.kind === "추가");
   assert.deepEqual(ex.map((u) => `${u.key}:${u.hours}:${u.category}`), ["1|1|보건|1-1:1:보건", "1|1|보건|1-2:1:보건", "1|2|보건|1-1:1:보건", "1|2|보건|1-2:1:보건", "2|2|독서 토론|2-2:2:국어", "1|1|한문|1-1:1:", "1|1|한문|1-2:1:"]); // 한문은 편성표가 2학기에만 있어 1학기만 들어감
   assert.equal(us.filter((u) => u.subject === "국어").length, 4); // 편성표 국어만(추가 국어는 빠짐)
+  // 전 학년 한꺼번에: 학년마다 한 줄, 이미 있는 학년은 건너뜀(직접 추가·시수 넣은 학기의 편성표 과목)
+  const s1 = us.filter((u) => u.sem === 1);
+  const inp = (subject: string, h1: number, h2: number) => ({ subject, category: "", hours: { 1: h1, 2: h2 }, classes: [] });
+  const m1 = makeExtras([1, 2, 3], inp("진로", 1, 1), s1, [x("a", 1, "보건", 1, 1)], "t");
+  assert.deepEqual(m1.added.map((e) => `${e.id}:${e.grade}:${e.subject}:${e.classes.length}`), ["t-1:1:진로:0", "t-2:2:진로:0", "t-3:3:진로:0"]);
+  assert.deepEqual(makeExtras([1, 2, 3], inp("보 건", 1, 1), s1, [x("a", 1, "보건", 1, 1)], "t").skipped, [1]);
+  assert.deepEqual(makeExtras([1, 2, 3], inp("국어", 1, 0), s1, [], "t").skipped, [1]);
+  assert.deepEqual(makeExtras([1, 2, 3], inp("국어", 0, 1), s1, [], "t").skipped, []); // 1학기 시수 0 → 1학기 국어와 안 겹침
+  assert.equal(makeExtras([2], inp("진로", 1, 1), s1, [], "t").added[0].id, "t");
   // 계산·검사·시트1: 지정 과목과 똑같이 다룸
   const st: WeeklyYearState = { ...defaultYearState(), assign: {}, limits: {} };
   st.frame = { ...st.frame, days: ["월", "화"], periods: { 월: 4, 화: 4 }, fixed: [] };

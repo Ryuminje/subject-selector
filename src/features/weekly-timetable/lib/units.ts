@@ -194,6 +194,23 @@ export function buildUnits(src: UnitSources): Unit[] {
 }
 
 /**
+ * ② 수업 직접 추가 한 건을 고른 학년마다 하나씩 만든다(전 학년 = [1,2,3]).
+ * 그 학년에 같은 이름이 이미 있으면(시수를 넣은 학기의 다른 수업, 또는 직접 추가) 건너뛴다.
+ * units = 지금 고른 학기의 수업 목록
+ */
+export function makeExtras(grades: Grade[], input: Omit<ExtraSubject, "id" | "grade">, units: Unit[], extras: ExtraSubject[], id: string) {
+  const key = (s: string) => s.replace(/\s/g, "");
+  const nm = key(input.subject);
+  const has = (g: Grade) =>
+    units.some((u) => u.grade === g && u.kind !== "추가" && (input.hours[u.sem] ?? 0) > 0 && key(u.subject) === nm) ||
+    extras.some((x) => x.grade === g && key(x.subject) === nm);
+  return {
+    added: grades.filter((g) => !has(g)).map((g): ExtraSubject => ({ ...input, id: grades.length > 1 ? `${id}-${g}` : id, grade: g })),
+    skipped: grades.filter(has),
+  };
+}
+
+/**
  * 고정 칸 내용을 수업 목록에 반영: 공강 칸 → 반마다 "공강" 수업(시수 = 공강 칸 수, 칸 고정),
  * 과목 지정 칸 → 그 반 그 과목 수업의 pin 에 칸 추가. 이 학기에 그 과목이 없으면 그 칸은 비게 됨(precheck 가 알려 줌).
  */
