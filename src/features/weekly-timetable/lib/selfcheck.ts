@@ -8,7 +8,7 @@ import { applyFixed, buildUnits, parseCustomTime, parseShares, precheck, sortFor
 import { solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
-import { buildExport, sheet1Workbook, shortName, timetableWorkbook, twoRowWorkbook } from "./export";
+import { buildExport, cellText, sheet1Workbook, shortName, timetableWorkbook, tooLong, twoRowWorkbook } from "./export";
 import { apinRows, importApin, importHoursTable, importWorkbook } from "./excel";
 import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
@@ -167,7 +167,20 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.deepEqual(rows[3], ["", "", 1, 2, 3, 1, 2, "", "", "", ""]);
   assert.deepEqual(rows[4], [1, "갑", "국", "", "공강", "동아", "국", 3, "갑", "1-2", ""]); // 공강은 시수에 셈, 창체는 안 셈
   assert.deepEqual(rows[5], ["", "", "1-1", "", "1-2", "", "1-1", "", "", "", ""]);
-  assert.deepEqual(rows[6], [2, "을", "", "A매체의", "A매체의", "동아", "", 2, "을", "", ""]);
+  assert.deepEqual(rows[6], [2, "을", "", "A매체\n의", "A매체\n의", "동아", "", 2, "을", "", ""]); // 영문은 반 칸: 위 A+2자
+  const tw = wb.Sheets["전체 교사 시간표"];
+  assert.equal(tw["D7"].s.alignment.wrapText, true);
+  assert.equal(tw["C5"].s.alignment.shrinkToFit, true); // 2글자 이하는 한 줄
+  assert.equal(tw["!rows"]![4].hpt, 21);
+  assert.equal(tw["!cols"]![2].wch, 3.6); // 교사가 적으면 과목 칸을 좁히지 않음
+  const many = twoRowWorkbook({ ...d, teachers: Array.from({ length: 48 }, (_, i) => `t${i}`) }, { ...st.frame, days: ["월", "화", "수", "목", "금"], periods: { 월: 7, 화: 7, 수: 6, 목: 7, 금: 7 } }, "", "", "");
+  assert.equal(many.Sheets["전체 교사 시간표"]["!cols"]![2].wch, 3.9); // 48명·34칸: A4 세로 한 장 비율(엑셀로 확인한 값)
+  assert.deepEqual(["국", "통국어", "독서와 작문", "공강", "G심리학2", "G사회와2", "G심리"].map(cellText), ["국", "통국\n어", "독서\n와작", "공강", "G심리\n학2", "G사회\n와2", "G심리"]);
+  assert.equal(tooLong({ sel: true, def: "매체의" }), false); // A매체의 = 4글자
+  assert.equal(tooLong({ sel: true, def: "심리학2" }), false); // G심리 / 학2
+  assert.equal(tooLong({ sel: true, def: "심리학개론" }), true);
+  assert.equal(tooLong({ sel: false, def: "독서와 작문" }), true);
+  assert.equal(tooLong({ sel: false, def: "독서와 작문" }, "독작"), false);
   assert.deepEqual(rows[7], ["", "", "", "3-1", "3-1", "", "", "", "", "", ""]); // 선택은 교실 이름이 아니라 칸
   assert.deepEqual(rows[8].slice(0, 4), [3, "가", "", "수학"]);
   assert.equal(rows.length, 10);

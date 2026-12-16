@@ -41,6 +41,30 @@ export function shortName(u: Pick<Unit, "kind" | "subject" | "time">, abbr: Reco
   return sel ? `${u.time ?? ""}${name}` : name;
 }
 
+/**
+ * 두 줄 시간표 칸 글: 한 줄 폭 = 한글 2자 + 영문 1자(바탕체는 영문·숫자가 한글 반 폭) — 띄어쓰기 빼고
+ * 한 줄에 들어가면 그대로, 아니면 앞에서부터 채워 두 줄(G심리/학2, 독서/와작), 넘치는 뒤는 버림
+ * ponytail: 폭 2.5는 열 너비 3.6·8pt 계산값, 실제 엑셀에서 안 맞으면 LINE만 고침
+ */
+const LINE = 2.5;
+const fill = (cs: string[]) => {
+  let w = 0, n = 0;
+  while (n < cs.length && w + (cs[n] < "\u0080" ? 0.5 : 1) <= LINE) w += cs[n++] < "\u0080" ? 0.5 : 1;
+  return n;
+};
+export const cellText = (s: string) => {
+  const cs = [...s.replace(/\s/g, "")];
+  const n1 = fill(cs);
+  if (n1 === cs.length) return cs.join("");
+  const rest = cs.slice(n1);
+  return `${cs.slice(0, n1).join("")}\n${rest.slice(0, fill(rest)).join("")}`;
+};
+/** 줄임말 목록: 칸에 적힐 이름(선택은 타임 글자 포함)이 두 줄을 넘어 잘리는가 */
+export const tooLong = (x: { sel: boolean; def: string }, abbr?: string) => {
+  const s = ((x.sel ? "A" : "") + (abbr?.trim() || x.def)).replace(/\s/g, "");
+  return cellText(s).replace("\n", "") !== s;
+};
+
 const add = (t: Tables, name: string, slot: string, c: Cell) => ((t[name] ??= {})[slot] ??= []).push(c);
 
 /** 시트1 칸 글. 과목명이 대문자로 끝나면(물리학II) 블록 글자와 붙지 않게 한 칸 띄운다 */
@@ -241,7 +265,7 @@ export function twoRowWorkbook(data: ExportData, frame: WeeklyFrame, title: stri
       t: typeof v === "number" ? "n" : "s",
       s: {
         font: { name: "바탕체", sz: o.size ?? 8, bold: o.bold },
-        alignment: { horizontal: "center", vertical: "center", shrinkToFit: true },
+        alignment: { horizontal: "center", vertical: "center", ...(typeof v === "string" && v.includes("\n") ? { wrapText: true } : { shrinkToFit: true }) },
         ...(o.fill ? { fill: { fgColor: { rgb: o.fill } } } : {}),
         ...(r >= 2 ? { border: { top: o.topMed ? med : h, bottom: h, left: dayStart.has(c) || c === n + 2 || c === 0 ? med : h, right: c === last ? med : h } } : {}),
       },
@@ -282,7 +306,8 @@ export function twoRowWorkbook(data: ExportData, frame: WeeklyFrame, title: stri
       const cs = data.twoRow[t]?.[s] ?? [];
       hours += cs.length;
       const fill = cs.length > 1 ? "FECACA" : undefined; // 겹침
-      put(r, j + 2, cs.map((c) => c.top).join("/") || (data.common.get(s) ?? ""), { topMed: true, fill });
+      // 겹친 칸(빨강)은 줄바꿈 없이 이어 적음
+      put(r, j + 2, cs.length > 1 ? cs.map((c) => c.top).join("/") : cellText(cs[0]?.top ?? data.common.get(s) ?? ""), { topMed: true, fill });
       put(r + 1, j + 2, cs.map((c) => c.bottom).join("/"), { fill });
     });
     put(r, n + 2, hours, { topMed: true });
@@ -299,8 +324,14 @@ export function twoRowWorkbook(data: ExportData, frame: WeeklyFrame, title: stri
   const rows = 4 + data.teachers.length * 2;
   ws["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows - 1, c: last } });
   ws["!merges"] = merges;
-  ws["!cols"] = [{ wch: 2.6 }, { wch: 6.6 }, ...slots.map(() => ({ wch: 3.6 })), { wch: 2.6 }, { wch: 6.6 }, { wch: 4.6 }, { wch: 5.1 }];
-  ws["!rows"] = [{ hpt: 25.5 }, { hpt: 17.25 }, { hpt: 16.5 }, { hpt: 11.25 }, ...data.teachers.flatMap(() => [{ hpt: 16.5 }, { hpt: 10.5 }])];
+  // 한 장에 맞춰 인쇄하면 교사가 많을 때 표가 세로로 길어 옆이 빈다 → 과목 칸을 넓혀 표 가로:세로를 A4 세로 인쇄 영역
+  // (엑셀 기본 여백 0.7·0.75인치: 6.87×10.19인치)에 맞춤. 지금 너비(3.6)보다 좁히지 않음. 한 장 맞추기라 넓어도 잘리진 않고 줄어들 뿐.
+  // ponytail: 열 폭 pt는 엑셀 16에서 잰 값(과목 칸 3.6 = 24.5pt, 너비 1당 5pt, 나머지 열 합 182.5pt) — 기본 글꼴이 바뀌면 다시 잼
+  const heightPt = 25.5 + 17.25 + 16.5 + 11.25 + data.teachers.length * (21 + 10.5);
+  const perSlot = n ? (heightPt * (6.87 / 10.19) - 182.5) / n : 24.5;
+  const slotW = Math.max(3.6, Math.floor((3.6 + (perSlot - 24.5) / 5) * 10) / 10);
+  ws["!cols"] = [{ wch: 2.6 }, { wch: 6.6 }, ...slots.map(() => ({ wch: slotW })), { wch: 2.6 }, { wch: 6.6 }, { wch: 4.6 }, { wch: 5.1 }];
+  ws["!rows"] = [{ hpt: 25.5 }, { hpt: 17.25 }, { hpt: 16.5 }, { hpt: 11.25 }, ...data.teachers.flatMap(() => [{ hpt: 21 }, { hpt: 10.5 }])]; // 과목 줄은 두 줄이 들어가게
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "전체 교사 시간표");
   // 인쇄할 때 1~4행·A~B열 반복(학교 원본과 같음)

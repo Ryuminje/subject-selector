@@ -10,7 +10,7 @@ import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
 import { PRINCIPLES, fixedOf, specLabel, specOf, type Grade, type Placement, type Sem } from "../types";
 import { inputSig, solve, type SolveInput, type SolveOutput, type SolveProgress } from "../lib/solver";
 import { verify } from "../lib/verify";
-import { buildExport, fileNames, sheet1Workbook, timetableWorkbook, twoRowWorkbook } from "../lib/export";
+import { buildExport, fileNames, sheet1Workbook, timetableWorkbook, tooLong, twoRowWorkbook } from "../lib/export";
 import { schoolName } from "@/config/hub";
 import { candidates, cellsFor, pickLabel, samePick, type Candidate, type Picked } from "../lib/manual";
 
@@ -305,18 +305,20 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
               <span className="text-xs text-stone-500">시트1은 내려받기만 합니다. 교체 도우미 관리자 화면의 &lsquo;시간표 업로드&rsquo;로 직접 올리세요.</span>
             </div>
             {exp && (
-              <details className="text-sm mt-2 text-stone-700">
+              <details className="text-sm mt-2 text-stone-700" open={exp.names.some((x) => tooLong(x, state.abbr[x.name])) || undefined}>
                 <summary className="cursor-pointer">
                   두 줄 시간표 줄임말 — {exp.names.length}개 중 {exp.names.filter((x) => state.abbr[x.name]?.trim()).length}개 적음
+                  {exp.names.some((x) => tooLong(x, state.abbr[x.name])) && <b className="ml-2 text-rose-700">두 줄 넘음 {exp.names.filter((x) => tooLong(x, state.abbr[x.name])).length}개 — 칸에서 잘립니다</b>}
                 </summary>
                 <p className="text-xs text-stone-500 mt-1">
-                  비워 두면 회색 글자대로 씁니다(선택과목은 띄어쓰기를 뺀 앞 3글자, 나머지는 이름 그대로). <span className="text-violet-700">타임+</span> 표시 과목은 적은 줄임말 앞에도 타임 글자가 붙습니다(A매체의). 모든 반이 같은 창체인 칸(예: 목5 창체)은 모든 교사 줄에 적힙니다.
+                  칸은 두 줄, 한 줄에 한글 2자(영문·숫자는 반 글자: G심리/학2)까지 들어가고 띄어쓰기는 빼고 셉니다. 두 줄을 넘는 뒤쪽은 빠집니다. 비워 두면 회색 글자대로 씁니다(선택과목은 띄어쓰기를 뺀 앞 3글자, 나머지는 이름 그대로). <span className="text-violet-700">타임+</span> 표시 과목은 적은 줄임말 앞에도 타임 글자가 붙습니다(A매체의). 모든 반이 같은 창체인 칸(예: 목5 창체)은 모든 교사 줄에 적힙니다.
                 </p>
                 <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-6 gap-y-1 mt-2">
                   {exp.names.map((x) => (
                     <label key={x.name} className="flex items-center gap-2">
                       <span className="flex-1 truncate" title={x.name}>{x.name}</span>
                       {x.sel && <span className="text-xs text-violet-700">타임+</span>}
+                      {tooLong(x, state.abbr[x.name]) && <span className="text-xs font-bold text-rose-700">두 줄 넘음</span>}
                       <input value={state.abbr[x.name] ?? ""} placeholder={x.def} onChange={(e) => setAbbr(x.name, e.target.value)}
                         className="w-24 px-2 py-0.5 border border-stone-300 rounded-md text-sm placeholder:text-stone-400" />
                     </label>
