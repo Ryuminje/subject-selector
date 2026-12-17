@@ -66,7 +66,7 @@ export function TimeAllocationTab() {
   // 리로스쿨용 내보내기는 본조사 탭이 들고 있는 "원본 업로드 파일"을 다시 엽니다.
   // 4단계에서 전입생을 추가하거나 전출 학생을 삭제했다면 그 변경을 먼저 원본에 입힌 파일을 씁니다
   // (원본 그대로 열면 전입생 행이 없어 결과에서 빠집니다).
-  const mainFileData = (opts?: { includeOldId?: boolean }) => {
+  const mainFileData = () => {
     const getMain = (window as unknown as { getMainBackup?: () => MainSurveySnapshot }).getMainBackup;
     const snap = getMain?.();
     const data = snap?.uploadedFiles?.[api.activeGrade]?.data;
@@ -74,7 +74,7 @@ export function TimeAllocationTab() {
     if (!data || !allRows) return data;
     // 기초자료 명단에서 전출·퇴학으로 표시된 학생은 내보내는 파일에서도 뺀다
     const rows = allRows.filter((r) => !isExcludedRow(r, excludedIds));
-    return editedSurveyDataUrl(data, rows, { includeOldId: opts?.includeOldId }) ?? data;
+    return editedSurveyDataUrl(data, rows) ?? data;
   };
 
   // 다른 탭들과 동일한 저장/불러오기 번들 — MainSurveyTab.tsx 의 handleSaveBackup/handleLoadBackup 과 같은 로직.

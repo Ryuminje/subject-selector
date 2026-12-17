@@ -16,7 +16,7 @@ interface Props {
   api: TimeAllocationApi;
   fileLabel: string;
   /** 본조사 탭에 업로드된 원본 엑셀(data URL) — 리로스쿨용 내보내기에만 씁니다. */
-  getMainFileData?: (opts?: { includeOldId?: boolean }) => string | undefined;
+  getMainFileData?: () => string | undefined;
 }
 
 export function StudentResultStep({ api, fileLabel, getMainFileData }: Props) {
@@ -25,7 +25,6 @@ export function StudentResultStep({ api, fileLabel, getMainFileData }: Props) {
   const [onlyUnassigned, setOnlyUnassigned] = useState(false);
   const [msg, setMsg] = useState<string>("");
   // 진급 학번을 적용한 학생이 있을 때만 보이는 옵션 — 내보내기에 옛 학번 열을 덧붙인다
-  const [withOldId, setWithOldId] = useState(false);
   // 선택과목 변경 탭으로 보낼 학기. 학기마다 같은 타임 문자를 써서 한 파일에 섞이면 변경 탭이 덮어쓰므로
   // 학기가 여럿이면 하나를 고른다(기본: 마지막 학기). "" 는 전체.
   const [changeSemester, setChangeSemester] = useState<string | null>(null);
@@ -69,7 +68,7 @@ export function StudentResultStep({ api, fileLabel, getMainFileData }: Props) {
 
   // 리로스쿨(이동시간표 편성용) 엑셀과 같은 시트 전체를 탭으로 구분해 복사한다 — 엑셀 A1 에 붙여넣으면 내려받은 파일과 같은 표가 된다.
   const copyTsv = async () => {
-    const data = getMainFileData?.({ includeOldId: withOldId });
+    const data = getMainFileData?.();
     if (!data) {
       setMsg("본조사 탭에 업로드된 원본 엑셀이 없습니다. 본조사 탭에서 파일을 먼저 올리세요.");
       return;
@@ -100,12 +99,12 @@ export function StudentResultStep({ api, fileLabel, getMainFileData }: Props) {
   };
 
   const exportXlsx = () => {
-    exportStudentTimesXlsx(rowsCtx, assign, downloadName("타임배정결과"), sectionLabels, withOldId, shownIds);
+    exportStudentTimesXlsx(rowsCtx, assign, downloadName("타임배정결과"), sectionLabels, shownIds);
     setMsg("엑셀 파일을 내려받았습니다.");
   };
 
   const exportRiro = () => {
-    const data = getMainFileData?.({ includeOldId: withOldId });
+    const data = getMainFileData?.();
     if (!data) {
       setMsg("본조사 탭에 업로드된 원본 엑셀이 없습니다. 본조사 탭에서 파일을 먼저 올리세요.");
       return;
@@ -135,7 +134,7 @@ export function StudentResultStep({ api, fileLabel, getMainFileData }: Props) {
       setMsg("예비 1학년(입학 예정자)은 선택과목 변경 대상이 아닙니다. 현 1학년·2학년에서 보내세요.");
       return;
     }
-    const data = getMainFileData?.({ includeOldId: false });
+    const data = getMainFileData?.();
     if (!data) {
       setMsg("본조사 탭에 업로드된 원본 엑셀이 없습니다. 본조사 탭에서 파일을 먼저 올리세요.");
       return;
@@ -240,17 +239,6 @@ export function StudentResultStep({ api, fileLabel, getMainFileData }: Props) {
             선택과목 변경 탭으로 보내기
           </button>
         </div>
-        {rosterSubjects && state.roster.students.some((s) => s.oldId) && (
-          <label className="inline-flex items-center gap-1.5 text-sm text-stone-700">
-            <input
-              type="checkbox"
-              checked={withOldId}
-              onChange={(e) => setWithOldId(e.target.checked)}
-              className="w-4 h-4 accent-emerald-600"
-            />
-            옛 학번도 함께 출력
-          </label>
-        )}
         <label className="inline-flex items-center gap-1.5 text-sm text-stone-700">
           <input
             type="checkbox"
