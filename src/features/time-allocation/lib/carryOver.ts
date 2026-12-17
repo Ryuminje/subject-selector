@@ -6,7 +6,10 @@
 import { semesterKeyOf, type RosterSubject, type TimeAllocGradeState } from "../types";
 
 export interface CarryReport {
-  kept: number; // 배치를 이어받은 과목 수
+  matched: number; // 예전 과목과 짝이 맞아 설정을 이어받은 과목 수(폐강 제외)
+  kept: number; // 그중 타임 위치까지 이어받은 과목 수
+  notTarget: string[]; // 짝은 맞았지만 예전에도 배정 대상이 아니던 과목
+  unplaced: string[]; // 짝은 맞았지만 예전에도 타임에 놓이지 않은 배정 대상 과목
   added: string[]; // 새로 생긴(배정 대상) 과목
   removed: string[]; // 배치돼 있었는데 새 명단에 없는 과목
   closed: string[]; // 배치돼 있었는데 본조사에서 폐강된 과목
@@ -41,7 +44,10 @@ export function carryOverPlacement(
   const fixedCap: Record<number, number> = {};
   const used = new Set<number>();
   const report: CarryReport = {
+    matched: 0,
     kept: 0,
+    notTarget: [],
+    unplaced: [],
     added: [],
     removed: [],
     closed: [],
@@ -66,7 +72,10 @@ export function carryOverPlacement(
     if (prev.sections[j]) sections[i] = prev.sections[j];
     placement[i] = (prev.placement[j] ?? []).slice();
     if (prev.fixedCap[j] !== undefined) fixedCap[i] = prev.fixedCap[j];
+    report.matched++;
     if (placement[i].length) report.kept++;
+    else if (!selected[i]) report.notTarget.push(label(s));
+    else report.unplaced.push(label(s));
     const hint = sectionHints?.[i];
     if (selected[i] && hint && hint > 0 && hint !== sections[i]) report.sectionDiff.push(`${label(s)} ${sections[i]}→${hint}`);
   });
@@ -90,9 +99,11 @@ export function carryOverPlacement(
 
 /** 불러오기 완료 문구에 붙일 한 줄. 이어받은 배치가 없으면 빈 문자열. */
 export function describeCarry(r: CarryReport | null, confirmed: boolean): string {
-  if (!r || (r.kept === 0 && !r.removed.length && !r.closed.length)) return "";
+  if (!r || (r.matched === 0 && !r.removed.length && !r.closed.length)) return "";
   const list = (xs: string[]) => (xs.length > 5 ? `${xs.slice(0, 5).join(", ")} 외 ${xs.length - 5}` : xs.join(", "));
-  const parts = [`배치 유지 ${r.kept}과목`];
+  const parts = [`이전 작업 이어받음: ${r.matched}과목(그중 ${r.kept}과목은 타임 위치까지 그대로)`];
+  if (r.notTarget.length) parts.push(`원래 배정 대상이 아니던 ${r.notTarget.length}과목은 그대로 뺌(${list(r.notTarget)})`);
+  if (r.unplaced.length) parts.push(`원래 타임에 놓이지 않았던 ${r.unplaced.length}과목(${list(r.unplaced)})`);
   if (r.added.length) parts.push(`새 과목 ${r.added.length}개(${list(r.added)})${confirmed ? " — 확정을 풀고 배치하세요" : ""}`);
   if (r.removed.length) parts.push(`없어진 과목 ${r.removed.length}개(${list(r.removed)})`);
   if (r.closed.length) parts.push(`폐강돼 뺀 과목 ${r.closed.length}개(${list(r.closed)})`);

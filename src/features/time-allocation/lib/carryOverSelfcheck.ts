@@ -36,12 +36,25 @@ assert.deepEqual(out.selected, [true, true, false, true]);
 assert.deepEqual(out.fixedCap, { 1: 25 }); // 화학 인원 고정이 새 번호로
 assert.equal(out.confirmed, true);
 assert.ok(report);
+assert.equal(report.matched, 2);
 assert.equal(report.kept, 2);
 assert.deepEqual(report.added, ["2학기 생명과학"]);
 assert.deepEqual(report.removed, ["2학기 지구과학"]);
 assert.deepEqual(report.closed, ["1학기 물리학"]);
 assert.deepEqual(report.sectionDiff, ["2학기 물리학 2→3"]);
-assert.match(describeCarry(report, out.confirmed), /배치 유지 2과목.*확정을 풀고.*학생 3→4명/);
+assert.match(describeCarry(report, out.confirmed), /이전 작업 이어받음: 2과목\(그중 2과목은 타임 위치까지 그대로\).*확정을 풀고.*학생 3→4명/);
+
+// 배치 안 된 과목은 따로 알림: 대상 아님 / 대상인데 미배치
+const prev2 = state(roster([sub(0, "물리학", "2학기"), sub(1, "화학", "2학기"), sub(2, "일본어", "1학기")], 3), {
+  selected: [true, false, true],
+  placement: [[0], [], []],
+});
+const r3 = carryOverPlacement(prev2, state(roster([sub(0, "물리학", "2학기"), sub(1, "화학", "2학기"), sub(2, "일본어", "1학기")], 3), {}));
+assert.deepEqual([r3.report!.matched, r3.report!.kept], [3, 1]);
+assert.deepEqual(r3.report!.notTarget, ["2학기 화학"]);
+assert.deepEqual(r3.report!.unplaced, ["1학기 일본어"]);
+assert.deepEqual(r3.state.selected, [true, false, true]);
+assert.match(describeCarry(r3.report, false), /3과목\(그중 1과목은.*대상이 아니던 1과목은 그대로 뺌\(2학기 화학\).*놓이지 않았던 1과목\(1학기 일본어\)/);
 
 // 처음 불러오기(명단 없음)는 그대로
 const first = carryOverPlacement(emptyGradeState(), next);
