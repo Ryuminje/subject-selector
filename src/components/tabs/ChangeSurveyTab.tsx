@@ -379,7 +379,7 @@ export function ChangeSurveyTab() {
     classCols,
     adjustmentLogByGrade,
     step6Data,
-    { idMode: rosterIdMode, sortMode: rosterSortMode, roster, cohort: workYear - CHANGE_OFFSETS[changeActiveGrade] },
+    { idMode: rosterIdMode, sortMode: rosterSortMode, roster, cohort: workYear - CHANGE_OFFSETS[changeActiveGrade], cohortOf: (g) => workYear - CHANGE_OFFSETS[g] },
     SEMESTER_LABEL[semester],
   );
 
@@ -611,6 +611,7 @@ export function ChangeSurveyTab() {
                     <RiroschoolStep
                       sampleRawData={sampleRawData}
                       handleDownloadRiroschool={handleDownloadRiroschool}
+                      idMode={rosterIdMode}
                     />
                   )}
 

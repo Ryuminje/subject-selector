@@ -3,7 +3,7 @@ import type { ChangeGradeKey, GradeStringArrays, Step6Row, TimetableData } from 
 import type { StudentTimeData } from "../../../types";
 import { sameSubject } from "../lib/subjectMatch";
 import { splitIntoColumns } from "../lib/sectionSplit";
-import { displayIdOf, makeIdLookup, makeShownId, sortForDisplay,type IdMode, type SortMode } from "../lib/rosterView";
+import { diagnoseIds, displayIdOf, makeIdLookup, makeShownId, sortForDisplay,type IdMode, type SortMode } from "../lib/rosterView";
 import type { RosterStudent } from "../../year-data/lib/roster";
 
 interface AdjustmentLogEntry {
@@ -38,7 +38,8 @@ export function useChangeExports(
   adjustmentLogByGrade: Record<ChangeGradeKey, Record<string, AdjustmentLogEntry[]>>,
   step6Data: Step6Row[],
   /** 엑셀의 학번 기준과 타임별 명단 정렬(화면과 같은 설정). 반 배치에는 영향이 없다. */
-  rosterView: { idMode: IdMode; sortMode: SortMode; roster: RosterStudent[]; cohort?: number } = { idMode: "file", sortMode: "id", roster: [] },
+  /** cohortOf = 학년 자리 → 그 학생들의 입학년도(리로스쿨 파일은 지금 보는 학년이 아닌 학년도 내려받으므로 따로 받는다) */
+  rosterView: { idMode: IdMode; sortMode: SortMode; roster: RosterStudent[]; cohort?: number; cohortOf?: (g: ChangeGradeKey) => number } = { idMode: "file", sortMode: "id", roster: [] },
   /** 지금 보는 학기 이름("1학기"/"2학기") — 내려받는 파일 이름에 넣는다 */
   semesterLabel = "",
 ) {
@@ -537,11 +538,24 @@ export function useChangeExports(
         return;
       }
 
+      // 학번 칸은 화면의 "학번 기준"대로 적는다(변경이 없는 학생도). 학생은 파일 학번으로 찾고 칸만 바꾼다.
+      const lookup = makeIdLookup(rosterView.roster, rosterView.cohortOf?.(grade) ?? rosterView.cohort);
+      const isStudentRow = (row: unknown[] | undefined) => !!row && row.length > 0 && !!row[1] && String(row[1]).trim() !== "합계";
+      if (rosterView.idMode !== "file") {
+        const ids = json.slice(2).filter(isStudentRow).map((row) => String(row[1]).trim());
+        const { notInRoster, noGradeId } = diagnoseIds(ids, lookup, rosterView.idMode);
+        const miss = [...notInRoster, ...noGradeId];
+        if (miss.length > 0 && !window.confirm(`${ids.length}명 중 ${miss.length}명은 학생 명단에서 ${rosterView.idMode}학년 때 학번을 찾지 못해 파일의 학번 그대로 나갑니다(예: ${miss.slice(0, 3).join(", ")}).\n계속할까요?`)) return;
+      }
+
       const subjectHeaders = json[1];
       const norm = (s: string) => s.replace(/\s+/g, '').replace(/Ⅰ/g, 'I').replace(/Ⅱ/g, 'II').replace(/Ⅲ/g, 'III');
       const subjectColMap: Record<string, number> = {};
+      // 과목 열 시작은 올릴 때(useChangeUploads)와 같은 규칙: H열 머리글이 "반배정"이면 I열, 아니면 H열부터.
+      // 예전엔 I열로 고정돼 반배정 열이 없는 파일이면 H열 과목의 변경이 빠졌다.
+      const startCol = String(subjectHeaders[7] || "").trim() === "반배정" ? 8 : 7;
 
-      for (let c = 8; c < subjectHeaders.length; c++) {
+      for (let c = startCol; c < subjectHeaders.length; c++) {
         if (subjectHeaders[c]) {
           subjectColMap[norm(String(subjectHeaders[c]).trim())] = c;
         }
@@ -549,8 +563,18 @@ export function useChangeExports(
 
       for (let r = 2; r < json.length; r++) {
         const row = json[r];
-        if (!row || row.length === 0 || !row[1]) continue;
+        if (!isStudentRow(row)) continue;
         const studentId = String(row[1]).trim();
+
+        const shownId = displayIdOf(studentId, lookup, rosterView.idMode);
+        if (shownId !== studentId) {
+          const addr = XLSX.utils.encode_cell({ r, c: 1 });
+          const old = sheet[addr];
+          const asNumber = old?.t === "n" && Number.isFinite(Number(shownId));
+          const next = { ...(old ?? {}), t: asNumber ? "n" : "s", v: asNumber ? Number(shownId) : shownId };
+          delete next.w;
+          sheet[addr] = next;
+        }
 
         const logs = adjustmentLog[studentId];
         const hasChanges = logs && logs.some(l => l.status === 'success' && (l.source === 'applicant' || l.source === 'arbitrary'));
@@ -598,7 +622,7 @@ export function useChangeExports(
           });
 
           const range = XLSX.utils.decode_range(sheet['!ref'] || "A1:A1");
-          for (let c = 8; c <= range.e.c; c++) {
+          for (let c = startCol; c <= range.e.c; c++) {
             const cellRef = XLSX.utils.encode_cell({ r, c });
             if (sheet[cellRef]) {
               delete sheet[cellRef];

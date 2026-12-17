@@ -35,7 +35,7 @@ export function IdModeSelect({ grade, idMode, setIdMode, ids }: IdModeSelectProp
           {ids.length}명 중 {noGradeId.length}명은 명단에 있지만 {idMode}학년 때 학번 칸이 비어 있어 바꾸지 못했습니다(예: {noGradeId.slice(0, 3).join(", ")})
         </span>
       )}
-      <label className="flex items-center gap-1.5 font-medium" title="모든 단계의 화면과 엑셀에 적용됩니다. 반 배치는 바뀌지 않고, 7단계 리로스쿨용 파일은 항상 파일의 학번 그대로입니다.">
+      <label className="flex items-center gap-1.5 font-medium" title="모든 단계의 화면과 엑셀, 7단계 리로스쿨용 파일의 학번 칸에 적용됩니다. 반 배치는 바뀌지 않습니다.">
         학번 기준
         <select value={String(idMode)} onChange={(e) => setIdMode(e.target.value === "file" ? "file" : (Number(e.target.value) as 1 | 2 | 3))} className={selectCls}>
           <option value="file">파일 그대로</option>

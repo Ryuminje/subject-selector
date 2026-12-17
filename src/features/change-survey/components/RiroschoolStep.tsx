@@ -3,15 +3,19 @@
 import React from "react";
 import { Download, File as FileIcon } from "lucide-react";
 import type { ChangeGradeKey } from "../types";
+import type { IdMode } from "../lib/rosterView";
 
 interface RiroschoolStepProps {
   sampleRawData: { grade2: string | null; grade3: string | null };
   handleDownloadRiroschool: (grade: ChangeGradeKey) => void;
+  /** 맨 위 "학번 기준" — 파일의 학번 칸에 이 학번을 적는다 */
+  idMode: IdMode;
 }
 
 export function RiroschoolStep({
   sampleRawData,
   handleDownloadRiroschool,
+  idMode,
 }: RiroschoolStepProps) {
   return (
     <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -33,6 +37,12 @@ export function RiroschoolStep({
           <p className="text-stone-600 text-sm md:text-base leading-relaxed">
             1단계에서 업로드했던 원본 엑셀 파일의 형태와 서식을 그대로 유지한 채,<br />
             학생들의 변경 신청 결과에 맞춰 선택과목 알파벳 마킹(A, B, C, D)만 정확히 최신화하여 다운로드합니다.
+          </p>
+          <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+            학번 칸:{" "}
+            {idMode === "file"
+              ? "파일에 적힌 학번 그대로"
+              : `학생 명단의 ${idMode}학년 때 학번 (맨 위 "학번 기준"에서 바꿀 수 있습니다)`}
           </p>
 
           <div className="flex gap-4 mt-8 pt-4">
