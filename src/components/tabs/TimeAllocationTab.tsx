@@ -62,14 +62,6 @@ export function TimeAllocationTab() {
     api.loadFromMain(getMain() ?? {});
   };
 
-  const updateIds = () => {
-    const getMain = (window as unknown as { getMainBackup?: () => MainSurveySnapshot }).getMainBackup;
-    if (!getMain) {
-      window.alert("본조사 탭을 찾을 수 없습니다.");
-      return;
-    }
-    api.updateIdsFromMain(getMain() ?? {});
-  };
 
   // 리로스쿨용 내보내기는 본조사 탭이 들고 있는 "원본 업로드 파일"을 다시 엽니다.
   // 4단계에서 전입생을 추가하거나 전출 학생을 삭제했다면 그 변경을 먼저 원본에 입힌 파일을 씁니다
@@ -205,7 +197,7 @@ export function TimeAllocationTab() {
             students={(api.state.roster?.students ?? []).map((s) => ({ id: s.id, name: s.name }))}
           />
         )}
-        {step === "input" &&<DataInputStep api={api} onLoadFromMain={loadFromMain} onUpdateIds={updateIds} />}
+        {step === "input" &&<DataInputStep api={api} onLoadFromMain={loadFromMain} />}
         {step === "alloc" && <AllocationGridStep api={api} fileLabel={GRADE_FILE_LABEL[api.activeGrade]} />}
         {/* 계산기는 끄지 않고 숨기기만 합니다 — 단계를 옮겼다 오면 입력이 지워져 버립니다(실제로 겪음). */}
         <div className={step === "teacher" ? "block" : "hidden"}>

@@ -1,19 +1,17 @@
 "use client";
 
 import React from "react";
-import { Database, FileDown, GraduationCap, Trash2, Upload } from "lucide-react";
+import { Database, FileDown, Trash2, Upload } from "lucide-react";
 import type { TimeAllocationApi } from "../hooks/useTimeAllocation";
 
 interface Props {
   api: TimeAllocationApi;
   onLoadFromMain: () => void;
-  /** 이미 만든 배정은 두고 학번·반만 진급 학번으로 갱신 */
-  onUpdateIds: () => void;
 }
 
 const SAMPLE_URL = "/sample-time-allocation.tsv";
 
-export function DataInputStep({ api, onLoadFromMain, onUpdateIds }: Props) {
+export function DataInputStep({ api, onLoadFromMain }: Props) {
   const { state, message } = api;
   const roster = state.roster;
 
@@ -45,15 +43,6 @@ export function DataInputStep({ api, onLoadFromMain, onUpdateIds }: Props) {
         >
           <Database className="w-4 h-4" /> 본조사에서 불러오기
         </button>
-        {roster && (
-          <button
-            onClick={onUpdateIds}
-            title="이미 만든 배정(과목 배치·설정)은 그대로 두고, 명단의 학번·반만 본조사의 진급 학번으로 바꿉니다"
-            className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-amber-50 text-amber-800 text-sm font-semibold rounded-xl border border-amber-500 transition-colors"
-          >
-            <GraduationCap className="w-4 h-4" /> 진급 학번 갱신 (배정 유지)
-          </button>
-        )}
         <button
           onClick={loadSample}
           className="inline-flex items-center gap-2 px-4 py-2 bg-stone-200 hover:bg-stone-300 text-stone-800 text-sm font-semibold rounded-xl transition-colors"
@@ -66,7 +55,7 @@ export function DataInputStep({ api, onLoadFromMain, onUpdateIds }: Props) {
         <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 space-y-2">
           <div className="text-sm font-semibold text-stone-800">기준 학번</div>
           <p className="text-xs text-stone-600">
-            반 고정 공통과목(구획)은 학번의 반으로 계산합니다. 기초자료 학생 명단에 있는 학번 중 어느 학년 학번으로 배정할지 고르세요.
+            반 고정 공통과목(구획)은 학번의 반으로 계산합니다. 기초자료 학생 명단에 있는 학번 중 어느 학년 학번으로 배정할지 고르세요. 진급한 학년의 반으로 배정하려면 그 학년 학번을 고르면 되고, 이미 놓은 배치는 그대로 둡니다(기초자료 명단에 그 학년 학번이 있어야 단추가 생깁니다).
             {state.idGrade ? "" : " 지금은 불러온 파일의 학번 그대로입니다."}
           </p>
           <div className="flex flex-wrap gap-2">
