@@ -3,19 +3,22 @@
 // 기초자료 3단계 — 학생 명단. 입학년도별로 누적되는 전교생 명단(이전학번 · 진급학번 · 이름)을 한 번 올려 두면
 // 수요조사·본조사·타임 배정·선택과목 변경 탭이 같이 씁니다. 전출·퇴학·전입은 여기서 상태로 관리합니다.
 
-import { useMemo, useState } from "react";
-import { GraduationCap, Trash2, Upload, UserPlus } from "lucide-react";
+import { Fragment, useMemo, useState } from "react";
+import { Check, GraduationCap, Pencil, Trash2, Upload, UserPlus, X } from "lucide-react";
 import { useYearData } from "../YearDataContext";
 import {
+  CONFLICT_WARN,
   STUDENT_STATUSES,
   addTransferStudent,
   currentGradeOfCohort,
+  editStudent,
   isExcluded,
   mergeRoster,
   parseRosterText,
   parseRosterWorkbook,
   summarizeByCohort,
   type ParseRosterResult,
+  type RosterStudent,
   type StudentStatus,
 } from "../lib/roster";
 
@@ -35,7 +38,10 @@ const gradeLabel = (cohort: number, workYear: number) => {
 export function StudentRosterStep() {
   const { roster, setRoster, workYear } = useYearData();
   const [text, setText] = useState("");
-  const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ kind: "ok" | "warn" | "error"; text: string } | null>(null);
+  // 표에서 직접 고치는 중인 학생(한 번에 한 명)
+  const [edit, setEdit] = useState<{ key: string; name: string; ids: { 1: string; 2: string; 3: string } } | null>(null);
+  const [editErr, setEditErr] = useState("");
   const [cohortFilter, setCohortFilter] = useState<number | "all">("all");
   const [statusFilter, setStatusFilter] = useState<StudentStatus | "all">("all");
   // 반 보기 — 입학년도 버튼을 눌렀을 때만 쓴다(입학년도를 바꾸면 "전체"로 돌아감)
@@ -53,13 +59,37 @@ export function StudentRosterStep() {
     const m = mergeRoster(roster, r.rows, workYear);
     setRoster(m.roster);
     setText("");
-    setMsg({
-      kind: "ok",
-      text:
-        `${source}에서 ${r.rows.length}명을 읽었습니다 — 새 학생 ${m.added}명, 기존 학생 갱신 ${m.updated}명` +
+    const few = <T,>(list: T[], fmt: (x: T) => string) =>
+      list.slice(0, 10).map(fmt).join(", ") + (list.length > 10 ? ` 외 ${list.length - 10}명` : "");
+    const lines = [
+      `${source}에서 ${r.rows.length}명을 읽었습니다 — 새 학생 ${m.added}명, 기존 학생 갱신 ${m.updated}명` +
         (r.sheets.length > 1 ? ` (시트 ${r.sheets.length}개: ${r.sheets.join(", ")})` : "") +
         (r.skipped || m.invalid ? ` · 건너뜀 ${r.skipped + m.invalid}줄(학번 형식 확인 필요)` : ""),
-    });
+    ];
+    if (m.changed.length)
+      lines.push(`학번이 바뀐 학생 ${m.changed.length}명(이름으로 찾아 바꿈): ${few(m.changed, (c) => `${c.name} ${c.from}→${c.to}`)}`);
+    if (m.conflicts.length)
+      lines.push(
+        `학번은 같은데 이름이 달라 반영하지 않은 줄 ${m.conflicts.length}개: ${few(m.conflicts, (c) => `${c.id} ${c.rowName}(명단: ${c.rosterName})`)}` +
+          (m.conflicts.length >= CONFLICT_WARN ? ` — 작업 학년도(${workYear})가 맞는지, 이전학번 칸에 올해 학번을 넣었는지 확인하세요.` : " — 이름을 고치려면 표에서 직접 수정하세요."),
+      );
+    if (m.ambiguous.length)
+      lines.push(`같은 이름이 여럿이라 새 학생으로 넣은 줄 ${m.ambiguous.length}개(확인 필요): ${few(m.ambiguous, (a) => `${a.id} ${a.name}`)}`);
+    setMsg({ kind: m.conflicts.length || m.ambiguous.length ? "warn" : "ok", text: lines.join("\n") });
+  };
+
+  const startEdit = (s: RosterStudent) => (setEditErr(""), setEdit({ key: s.key, name: s.name, ids: { 1: s.ids[1] ?? "", 2: s.ids[2] ?? "", 3: s.ids[3] ?? "" } }));
+  const saveEdit = () => {
+    if (!edit) return;
+    const r = editStudent(roster, edit.key, edit);
+    if (r.error) {
+      setEditErr(r.error);
+      return;
+    }
+    setRoster(r.roster);
+    setEdit(null);
+    setEditErr("");
+    setMsg({ kind: "ok", text: `${edit.name.trim()} 학생의 이름·학번을 고쳤습니다.` });
   };
 
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -124,7 +154,7 @@ export function StudentRosterStep() {
       </h2>
       <p className="text-stone-600">
         전교생 명단을 <b>이전학번 · 진급학번 · 이름</b> 순서로 올려 두세요. 학년별로 시트가 나뉜 엑셀은 모든 시트를 읽고, 입학년도별로 쌓입니다(해마다 올리면 학번이 누적됩니다).
-        전출·퇴학으로 표시한 학생은 다른 탭에서도 빠지고, 전입생은 추가하면 다른 탭에 나타납니다.
+        전출·퇴학으로 표시한 학생은 다른 탭에서도 빠지고, 전입생은 추가하면 다른 탭에 나타납니다. 학번이 바뀐 학생은 같은 입학년도에 같은 이름이 한 명뿐이면 이름으로 찾아 학번만 바꿉니다. 한 학생만 고칠 때는 표의 연필 단추를 쓰세요.
       </p>
 
       <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-900">
@@ -145,7 +175,7 @@ export function StudentRosterStep() {
         className="w-full px-3 py-2 border border-stone-300 rounded-lg font-mono text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
       />
       <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div className={`text-sm ${msg?.kind === "error" ? "text-rose-600" : "text-emerald-700"}`}>{msg?.text}</div>
+        <div className={`text-sm whitespace-pre-line ${msg?.kind === "error" ? "text-rose-600" : msg?.kind === "warn" ? "text-amber-800" : "text-emerald-700"}`}>{msg?.text}</div>
         <button
           onClick={() => register(parseRosterText(text), "붙여넣은 내용")}
           disabled={!text.trim()}
@@ -256,17 +286,45 @@ export function StudentRosterStep() {
                   <th className="px-3 py-2">3학년 학번</th>
                   <th className="px-3 py-2">이름</th>
                   <th className="px-3 py-2">상태</th>
-                  <th className="px-3 py-2 w-10" />
+                  <th className="px-3 py-2 w-16" />
                 </tr>
               </thead>
               <tbody>
-                {shown.slice(0, LIMIT).map((s) => (
-                  <tr key={s.key} className={`border-t border-stone-100 ${isExcluded(s) ? "bg-rose-50/50 text-stone-400" : ""}`}>
+                {shown.slice(0, LIMIT).map((s) => {
+                  const e = edit?.key === s.key ? edit : null;
+                  const inp = "w-24 px-1.5 py-0.5 border border-amber-400 rounded-md bg-white text-stone-800";
+                  return (
+                  <Fragment key={s.key}>
+                  <tr className={`border-t border-stone-100 ${e ? "bg-amber-50" : isExcluded(s) ? "bg-rose-50/50 text-stone-400" : ""}`}>
                     <td className="px-3 py-1.5">{s.cohort}</td>
-                    <td className="px-3 py-1.5">{s.ids[1] ?? ""}</td>
-                    <td className="px-3 py-1.5">{s.ids[2] ?? ""}</td>
-                    <td className="px-3 py-1.5">{s.ids[3] ?? ""}</td>
-                    <td className={`px-3 py-1.5 font-medium ${isExcluded(s) ? "line-through" : ""}`}>{s.name}</td>
+                    {([1, 2, 3] as const).map((g) => (
+                      <td key={g} className="px-3 py-1.5">
+                        {e ? (
+                          <input
+                            aria-label={`${g}학년 학번`}
+                            value={e.ids[g]}
+                            onChange={(ev) => setEdit({ ...e, ids: { ...e.ids, [g]: ev.target.value } })}
+                            onKeyDown={(ev) => ev.key === "Enter" && saveEdit()}
+                            className={inp}
+                          />
+                        ) : (
+                          s.ids[g] ?? ""
+                        )}
+                      </td>
+                    ))}
+                    <td className={`px-3 py-1.5 font-medium ${!e && isExcluded(s) ? "line-through" : ""}`}>
+                      {e ? (
+                        <input
+                          aria-label="이름"
+                          value={e.name}
+                          onChange={(ev) => setEdit({ ...e, name: ev.target.value })}
+                          onKeyDown={(ev) => ev.key === "Enter" && saveEdit()}
+                          className={inp}
+                        />
+                      ) : (
+                        s.name
+                      )}
+                    </td>
                     <td className="px-3 py-1.5">
                       <select
                         value={s.status}
@@ -278,17 +336,40 @@ export function StudentRosterStep() {
                         ))}
                       </select>
                     </td>
-                    <td className="px-3 py-1.5">
-                      <button
-                        onClick={() => window.confirm(`${s.name} 학생을 명단에서 완전히 지울까요? (전출·퇴학은 삭제하지 말고 상태로 표시하세요)`) && setRoster((prev) => prev.filter((x) => x.key !== s.key))}
-                        className="p-1 text-stone-400 hover:text-rose-600"
-                        title="명단에서 삭제"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      {e ? (
+                        <>
+                          <button onClick={saveEdit} className="p-1 text-emerald-600 hover:text-emerald-800" title="저장">
+                            <Check className="w-4 h-4" />
+                          </button>
+                          <button onClick={() => (setEdit(null), setEditErr(""))} className="p-1 text-stone-400 hover:text-stone-700" title="취소">
+                            <X className="w-4 h-4" />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button onClick={() => startEdit(s)} className="p-1 text-stone-400 hover:text-amber-700" title="이름·학번 수정">
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => window.confirm(`${s.name} 학생을 명단에서 완전히 지울까요? (전출·퇴학은 삭제하지 말고 상태로 표시하세요. 학번만 바꿀 때는 연필 단추로 고치세요)`) && setRoster((prev) => prev.filter((x) => x.key !== s.key))}
+                            className="p-1 text-stone-400 hover:text-rose-600"
+                            title="명단에서 삭제"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
                     </td>
                   </tr>
-                ))}
+                  {e && editErr && (
+                    <tr className="bg-amber-50">
+                      <td colSpan={7} className="px-3 pb-1.5 text-xs text-rose-600">{editErr}</td>
+                    </tr>
+                  )}
+                  </Fragment>
+                  );
+                })}
               </tbody>
             </table>
             <div className="px-4 py-2 text-xs text-stone-500">

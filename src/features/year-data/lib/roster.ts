@@ -129,34 +129,84 @@ export interface MergeResult {
   updated: number;
   /** 학년을 알 수 없는 학번(첫 글자가 1~3이 아님)이라 건너뛴 수 */
   invalid: number;
+  /** 학번으로는 못 찾았지만 같은 입학년도에 이름이 같은 학생이 한 명뿐이라 그 학생의 학번을 바꾼 경우 */
+  changed: { name: string; grade: 1 | 2 | 3; from: string; to: string }[];
+  /** 학번은 같은데 이름이 달라 반영하지 않은 줄(작업 학년도가 틀렸거나 다른 학년 학번을 넣었을 때 생김) */
+  conflicts: { id: string; rowName: string; rosterName: string; cohort: number }[];
+  /** 학번으로 못 찾았고 같은 이름이 여럿이라 새 학생으로 넣은 줄(동명이인 — 확인 필요) */
+  ambiguous: { id: string; name: string }[];
 }
 
+/** 이름이 다른 줄이 이만큼 이상이면 작업 학년도부터 의심한다. ponytail: 확인 필요 — 실제 실수 사례로 조정 */
+export const CONFLICT_WARN = 10;
+
 /**
- * 올린 행들을 기존 명단에 누적한다. 같은 입학년도에서 이전학번이 같은 학생은 갱신(진급학번 칸 채움),
- * 없으면 새로 만든다. 상태는 건드리지 않는다.
+ * 올린 행들을 기존 명단에 누적한다. 상태는 건드리지 않는다.
+ * 1) 같은 입학년도에서 이전학번이 같은 학생 → 갱신(진급학번 칸 채움). 단 이름이 다르면 덮어쓰지 않고 conflicts 로.
+ * 2) 학번으로 못 찾으면 같은 입학년도에서 이름이 같은 학생이 딱 한 명일 때 그 학생으로 본다(학번이 바뀐 학생 — 칸이 차 있으면 changed).
+ *    이번에 올린 줄로 이미 손댄 학생은 이름으로 다시 잡지 않는다(같은 파일 안의 동명이인이 한 사람으로 합쳐지지 않게).
+ * 3) 그래도 없으면 새 학생. 같은 이름이 여럿이었으면 ambiguous 로 알린다.
  */
 export function mergeRoster(existing: RosterStudent[], incoming: ParsedRosterRow[], workYear: number): MergeResult {
   const roster = existing.map((s) => ({ ...s, ids: { ...s.ids } }));
-  let added = 0, updated = 0, invalid = 0;
+  const res: MergeResult = { roster, added: 0, updated: 0, invalid: 0, changed: [], conflicts: [], ambiguous: [] };
+  const touched = new Set<string>();
   for (const row of incoming) {
     const g = gradeOfId(row.oldId) as 1 | 2 | 3 | 0;
-    if (!g) { invalid++; continue; }
+    if (!g) { res.invalid++; continue; }
     const cohort = workYear - g;
-    let s =
-      roster.find((x) => x.cohort === cohort && x.ids[g] === row.oldId) ??
-      roster.find((x) => x.cohort === cohort && !x.ids[g] && row.name && x.name === row.name);
+    let s = roster.find((x) => x.cohort === cohort && x.ids[g] === row.oldId);
+    if (s && row.name && s.name && normName(s.name) !== normName(row.name)) {
+      res.conflicts.push({ id: row.oldId, rowName: row.name, rosterName: s.name, cohort });
+      continue;
+    }
+    if (!s && row.name) {
+      const same = roster.filter((x) => x.cohort === cohort && !touched.has(x.key) && normName(x.name) === normName(row.name));
+      if (same.length === 1) {
+        s = same[0];
+        const from = s.ids[g];
+        if (from && from !== row.oldId) res.changed.push({ name: row.name, grade: g, from, to: row.oldId });
+      } else if (same.length > 1) res.ambiguous.push({ id: row.oldId, name: row.name });
+    }
     if (!s) {
       s = { key: newKey(), cohort, name: row.name, ids: {}, status: "재학" };
       roster.push(s);
-      added++;
+      res.added++;
     } else {
-      updated++;
+      res.updated++;
     }
+    touched.add(s.key);
     s.ids[g] = row.oldId;
     if (row.name) s.name = row.name;
     if (row.newId && g < 3) s.ids[(g + 1) as 2 | 3] = row.newId;
   }
-  return { roster, added, updated, invalid };
+  return res;
+}
+
+/**
+ * 표에서 한 학생의 이름·학번을 직접 고친다(학생 번호·상태는 그대로). 학번 칸은 비워 두면 지운다.
+ * 학번은 숫자 4자리 이상, 첫 글자가 그 칸의 학년, 같은 입학년도 안에서 겹치지 않아야 한다.
+ */
+export function editStudent(
+  roster: RosterStudent[],
+  key: string,
+  input: { name: string; ids: { 1?: string; 2?: string; 3?: string } },
+): { roster: RosterStudent[]; error?: string } {
+  const s = roster.find((x) => x.key === key);
+  if (!s) return { roster, error: "학생을 찾지 못했습니다." };
+  const name = input.name.trim();
+  if (!name) return { roster, error: "이름을 입력해 주세요." };
+  const ids: RosterStudent["ids"] = {};
+  for (const g of [1, 2, 3] as const) {
+    const id = (input.ids[g] ?? "").trim();
+    if (!id) continue;
+    if (!isStudentId(id)) return { roster, error: `${g}학년 학번은 숫자 4자리 이상이어야 합니다: ${id}` };
+    if (gradeOfId(id) !== g) return { roster, error: `${g}학년 학번은 ${g}(으)로 시작해야 합니다: ${id}` };
+    const other = roster.find((x) => x.key !== key && x.cohort === s.cohort && x.ids[g] === id);
+    if (other) return { roster, error: `같은 입학년도에 이미 있는 학번입니다: ${id} (${other.name})` };
+    ids[g] = id;
+  }
+  return { roster: roster.map((x) => (x.key === key ? { ...x, name, ids } : x)) };
 }
 
 /** 전입생 한 명 추가: 올해 학번(첫 글자가 학년)과 이름. 진급학번은 있으면 같이. */

@@ -23,18 +23,59 @@ const CAND_ROW = {
   amber: "bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100",
   rose: "bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100",
 };
-const EFFORT = [
-  { n: 300_000, label: "빠르게" },
-  { n: 1_000_000, label: "보통" },
-  { n: 3_000_000, label: "꼼꼼히" },
-];
+/** 한 번 시도의 계산 횟수(예전 '꼼꼼히') */
+const ITER = 3_000_000;
+/** 연속 몇 번 더 나아지지 않으면 반복을 멈출지 — 확인 필요(사용자와 정한 기본값) */
+const PATIENCE = 5;
+type Score = { hard: number; soft: number };
+/** 반복 계산 상태: 몇 번째 시도인지, 연속 몇 번 나아지지 않았는지, 지금까지 가장 좋은 결과(검사기로 센 수) */
+type Loop = { attempt: number; stale: number; best: (Score & { attempt: number }) | null; lastMs: number; stopped: boolean };
+
+/** 반복 계산 중 진행 창: 몇 번째 시도·이번 시도 진행·지금까지 가장 좋은 결과·중지 */
+function SolveDialog({ loop, prog, onStop }: { loop: Loop; prog: SolveProgress | null; onStop: () => void }) {
+  const pct = prog ? Math.min(100, Math.round((prog.iter / ITER) * 100)) : 0;
+  return (
+    <div className="fixed inset-0 z-50 bg-stone-900/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="배치 계산 진행">
+      <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 w-full max-w-md p-6">
+        <h3 className="font-bold text-stone-800 text-lg mb-1">배치 계산 중 — {loop.attempt}회째 시도</h3>
+        <p className="text-xs text-stone-500 mb-4">
+          꼼꼼히 계산을 출발점을 바꿔 가며 되풀이합니다. 연속 {PATIENCE}번 더 나아지지 않거나 위반·원칙 어긋남이 0건이면 멈춥니다.
+          {loop.lastMs > 0 && <> 지난 시도 {Math.round(loop.lastMs / 1000)}초.</>}
+        </p>
+        <div className="h-2 bg-stone-100 rounded-full overflow-hidden">
+          <div className="h-full bg-violet-500 transition-all" style={{ width: `${pct}%` }} />
+        </div>
+        <p className="text-sm text-stone-600 mt-1 mb-4">이번 시도 {pct}%{prog && <> · 이번 시도에서 가장 좋은 배치의 위반 {prog.bestHard}건(계산기 기준)</>}</p>
+        <div className={`rounded-xl border px-4 py-3 mb-2 ${loop.best ? (loop.best.hard ? "bg-rose-50 border-rose-200" : "bg-emerald-50 border-emerald-200") : "bg-stone-50 border-stone-200"}`}>
+          <p className="text-xs text-stone-500 mb-1">지금까지 가장 좋은 결과{loop.best && ` (${loop.best.attempt}회째, 검사기 기준)`}</p>
+          {loop.best ? (
+            <p className="text-stone-800">
+              반드시 지킬 것 위반 <b className={loop.best.hard ? "text-rose-700 text-xl" : "text-emerald-700 text-xl"}>{loop.best.hard}</b>건 · 원칙 어긋남 <b className="text-amber-700 text-xl">{loop.best.soft}</b>건
+            </p>
+          ) : (
+            <p className="text-sm text-stone-600">아직 끝난 시도가 없습니다.</p>
+          )}
+        </div>
+        <p className="text-xs text-stone-500 mb-4">
+          연속 {loop.stale}/{PATIENCE}번 나아지지 않음 · 못 놓은 수업은 겹침·불가 칸 같은 &lsquo;반드시 지킬 것 위반&rsquo;으로 셉니다.
+        </p>
+        <button onClick={onStop} className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-stone-700 hover:bg-stone-600 text-white text-sm font-medium rounded-xl shadow">
+          <Square className="w-4 h-4" />중지 — 지금까지 가장 좋은 결과 쓰기
+        </button>
+        <p className="text-xs text-stone-500 mt-2 text-center">지금 돌고 있는 시도는 버리고, 끝난 시도 중 가장 좋은 결과를 씁니다.</p>
+      </div>
+    </div>
+  );
+}
 
 export function SolveStep({ api }: { api: WeeklyApi }) {
   // 분담 수업을 교사마다 나눈 목록·교사 배정으로 계산·검사(저장은 update로 원래 상태에)
   const { update, classes, workYear, sem } = api;
   const { units, st: state } = api.plan;
-  const [effort, setEffort] = useState(1_000_000);
   const [prog, setProg] = useState<SolveProgress | null>(null);
+  const [loop, setLoop] = useState<Loop | null>(null); // 돌고 있을 때만 있음 — 진행 창
+  const [note, setNote] = useState(""); // 반복이 끝난 뒤 안내
+  const loopRef = useRef<Loop | null>(null);
   const [view, setView] = useState<"class" | "teacher">("class");
   const [who, setWho] = useState("");
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -50,38 +91,78 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
   const res = state.result[sem];
   const checked = useMemo(() => (res ? verify(semUnits, state, classes, res.slots, res.times) : null), [res, semUnits, state, classes]);
 
-  const save = (out: SolveOutput, seed: number) => {
+  const save = (out: SolveOutput, seed: number) =>
     update((s) => ({ ...s, result: { ...s.result, [sem]: { at: new Date().toISOString(), sig, seed, slots: out.slots, times: out.times, hard: out.hard, soft: out.soft } } }));
-    setProg(null);
-  };
-  const run = () => {
-    if (res?.edits?.length && !window.confirm(`손으로 바꾼 ${res.edits.length}건이 사라집니다. 다시 계산할까요?`)) return;
-    setPicked(null);
-    setUndo((u) => u.filter((x) => x.sem !== sem));
-    const seed = (res?.seed ?? 0) + 1; // 다시 누르면 다른 출발점
-    const input: SolveInput = { units: semUnits, st: state, classes, seed, iterations: effort };
-    setProg({ iter: 0, total: 0, best: 0, bestHard: 0 });
+  /** 한 번 시도: Worker로 계산(못 쓰면 화면에서) → done */
+  const solveOnce = (input: SolveInput, done: (out: SolveOutput) => void) => {
     try {
       const w = new Worker(new URL("../lib/solver.worker.ts", import.meta.url));
       worker.current = w;
       w.onmessage = (e: MessageEvent<{ type: "progress"; p: SolveProgress } | { type: "done"; out: SolveOutput }>) => {
         if (e.data.type === "progress") setProg(e.data.p);
         else {
-          save(e.data.out, seed);
           w.terminate();
           worker.current = null;
+          done(e.data.out);
         }
       };
       w.postMessage(input);
     } catch {
       // Worker를 못 쓰는 환경: 화면이 잠깐 멈추더라도 그냥 계산
-      setTimeout(() => save(solve(input), seed), 30);
+      setTimeout(() => done(solve(input)), 30);
     }
   };
+  const scoreText = (b: Score & { attempt: number }) => `${b.attempt}회째: 반드시 지킬 것 위반 ${b.hard}건 · 원칙 어긋남 ${b.soft}건`;
+  const finish = (msg: string) => {
+    loopRef.current = null;
+    setLoop(null);
+    setProg(null);
+    setNote(msg);
+  };
+  // 꼼꼼히 계산을 출발점을 바꿔 가며 되풀이. 끝날 때마다 검사기로 세어 더 나으면(위반 적은 것 → 원칙 어긋남 적은 것) 바로 저장하므로
+  // 중지하면 끝난 시도 중 가장 좋은 결과가 남음. 위반·어긋남 0이거나 연속 PATIENCE번 나아지지 않으면 멈춤.
+  const run = () => {
+    if (res?.edits?.length && !window.confirm(`손으로 바꾼 ${res.edits.length}건이 사라집니다. 다시 계산할까요?`)) return;
+    setPicked(null);
+    setUndo((u) => u.filter((x) => x.sem !== sem));
+    setNote("");
+    const base = { units: semUnits, st: state, classes, iterations: ITER };
+    const start = res?.seed ?? 0; // 다시 누르면 다른 출발점
+    const L: Loop = { attempt: 0, stale: 0, best: null, lastMs: 0, stopped: false };
+    loopRef.current = L;
+    const next = () => {
+      L.attempt++;
+      setLoop({ ...L });
+      setProg({ iter: 0, total: 0, best: 0, bestHard: 0 });
+      const seed = start + L.attempt;
+      solveOnce({ ...base, seed }, (out) => {
+        if (L.stopped) return;
+        const v = verify(base.units, base.st, base.classes, out.slots, out.times);
+        const sc = { hard: v.hard.length, soft: Object.values(v.soft).reduce((a, x) => a + x.length, 0) };
+        L.lastMs = out.ms;
+        if (!L.best || sc.hard < L.best.hard || (sc.hard === L.best.hard && sc.soft < L.best.soft)) {
+          L.best = { ...sc, attempt: L.attempt };
+          L.stale = 0;
+          save(out, seed);
+        } else L.stale++;
+        if (!L.best.hard && !L.best.soft) finish(`${L.attempt}번 시도 — 위반·원칙 어긋남이 모두 0건이라 멈췄습니다.`);
+        else if (L.stale >= PATIENCE) finish(`${L.attempt}번 시도 — 연속 ${PATIENCE}번 더 나아지지 않아 멈췄습니다. 가장 좋은 결과(${scoreText(L.best)})를 썼습니다.`);
+        else next();
+      });
+    };
+    next();
+  };
   const stop = () => {
+    const L = loopRef.current;
     worker.current?.terminate();
     worker.current = null;
-    setProg(null);
+    if (!L) return;
+    L.stopped = true;
+    finish(
+      L.best
+        ? `중지 — 끝난 시도 ${L.attempt - 1}번 중 가장 좋은 결과(${scoreText(L.best)})를 썼습니다. 돌던 ${L.attempt}회째 시도는 버렸습니다.`
+        : `중지 — 끝난 시도가 없어 ${res ? "이전 결과를 그대로 둡니다" : "결과가 없습니다"}.`,
+    );
   };
 
   const exp = useMemo(() => (res ? buildExport(semUnits, state, res, classes) : null), [res, semUnits, state, classes]);
@@ -152,29 +233,14 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     <div className="space-y-5">
       <div className={card}>
         <div className="flex flex-wrap items-center gap-2">
-          {EFFORT.map((e) => (
-            <button key={e.n} className={chip(effort === e.n)} onClick={() => setEffort(e.n)} disabled={!!prog}>{e.label}</button>
-          ))}
-          {!prog ? (
-            <button onClick={run} disabled={!semUnits.length} className="ml-2 flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-sm font-medium rounded-xl shadow">
-              <Play className="w-4 h-4" />{res ? "다시 계산(다른 출발점)" : "배치 계산"}
-            </button>
-          ) : (
-            <button onClick={stop} className="ml-2 flex items-center gap-2 px-4 py-2 bg-stone-700 hover:bg-stone-600 text-white text-sm font-medium rounded-xl shadow">
-              <Square className="w-4 h-4" />중단
-            </button>
-          )}
-          <span className="text-sm text-stone-500 ml-2">{sem}학기 수업 {semUnits.length}개</span>
+          <button onClick={run} disabled={!semUnits.length || !!loop} className="flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-sm font-medium rounded-xl shadow">
+            <Play className="w-4 h-4" />{res ? "다시 계산(다른 출발점)" : "배치 계산"}
+          </button>
+          <span className="text-sm text-stone-500 ml-2">{sem}학기 수업 {semUnits.length}개 · 꼼꼼히 계산을 위반·원칙 어긋남이 더 줄지 않을 때까지(연속 {PATIENCE}번) 되풀이합니다</span>
         </div>
-        {prog && (
-          <div className="mt-3">
-            <div className="h-2 bg-stone-100 rounded-full overflow-hidden">
-              <div className="h-full bg-violet-500 transition-all" style={{ width: `${Math.round((prog.iter / effort) * 100)}%` }} />
-            </div>
-            <p className="text-sm text-stone-600 mt-1">계산 중… {Math.round((prog.iter / effort) * 100)}% · 지금까지 가장 좋은 배치의 반드시 지킬 것 위반 {prog.bestHard}건 (중단하면 결과는 버려집니다)</p>
-          </div>
-        )}
-        {res && res.sig !== sig && !prog && (
+        {note && !loop && <p className="mt-3 text-sm border rounded-lg px-3 py-1.5 bg-violet-50 border-violet-200 text-violet-900">{note}</p>}
+        {loop && <SolveDialog loop={loop} prog={prog} onStop={stop} />}
+        {res && res.sig !== sig && !loop && (
           <p className="mt-3 text-sm border rounded-lg px-3 py-1.5 bg-amber-50 border-amber-300 text-amber-800">
             결과를 계산한 뒤 입력(틀·수업·교사·제한·원칙)이 바뀌었습니다. 아래 결과는 지금 입력으로 다시 검사한 것이며, 다시 계산하는 것이 좋습니다.
           </p>
