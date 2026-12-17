@@ -18,6 +18,7 @@ import { collectPreviousRounds, describePreviousRounds } from "../../features/ye
 import { SemesterBar } from "../../features/change-survey/components/SemesterBar";
 import { IdModeSelect } from "../../features/change-survey/components/RosterViewControls";
 import { buildCarryOver, changeStoreName, SEMESTER_LABEL, semesterFromLabel, type ChangeSemester } from "../../features/change-survey/lib/semester";
+import { buildIdMap, remapRecords, staleConfirmed, storedIdsOf, type ChangeRecords } from "../../features/change-survey/lib/remapIds";
 import type { ChangeGradeKey, TimetableGradeData } from "../../features/change-survey/types";
 import type { StudentTimeData } from "../../types";
 import { UploadStep } from "../../features/change-survey/components/UploadStep";
@@ -73,7 +74,7 @@ export function ChangeSurveyTab() {
     handleDeleteExtraUpload,
     handleExtraUpload,
     handleChangeSampleUpload,
-  } = useChangeUploads(changeActiveGrade, semester);
+  } = useChangeUploads(changeActiveGrade, semester, (g, oldS, newS) => remapAfterReplace(semester, g, oldS, newS, readGrade<TimetableGradeData>(semester, "timetableData", g, {})));
 
   // 기초자료 학생 명단에서 전출·퇴학으로 표시된 학생은 이 탭의 계산에서 뺀다(업로드한 원본 데이터는 그대로 보존)
   const { roster, workYear, cohortStore, updateCohortStore, setCohortStore, demandResults } = useYearData();
@@ -114,6 +115,32 @@ export function ChangeSurveyTab() {
       const before = (cur?.[key] === undefined ? def : cur[key]) as T;
       return { ...(cur ?? {}), [key]: fn(before) };
     });
+
+  // 학생 자료를 새로 받으면(다시 보내기·1단계 다시 올리기) 신청·확정 기록의 학번을 새 자료에 맞춰 옮긴다.
+  // 신청·확정은 학번 하나로만 학생을 찾으므로, 진급 학번 등으로 바뀐 자료가 오면 옮기지 않는 한 끊긴다(lib/remapIds).
+  // 함수 선언으로 둔다 — 위의 useChangeUploads 에 넘기므로 끌어올려져야 한다(부를 때는 아래 readGrade 가 이미 있음).
+  function remapAfterReplace(sem: ChangeSemester, g: ChangeGradeKey, oldS: StudentTimeData[], newS: StudentTimeData[], timetable: TimetableGradeData): string {
+    const rec: ChangeRecords = {
+      electiveChanges: readGrade(sem, "electiveChanges", g, []),
+      electiveChangesArbitrary: readGrade(sem, "electiveChangesArbitrary", g, []),
+      confirmedLog: readGrade(sem, "confirmedLog", g, {}),
+      confirmedBaseSchedules: readGrade(sem, "confirmedBaseSchedules", g, {}),
+      confirmHistory: readGrade(sem, "confirmHistory", g, []),
+    };
+    const cohortRoster = roster.filter((r) => r.cohort === workYear - CHANGE_OFFSETS[g]);
+    const { map, missing } = buildIdMap(storedIdsOf(rec), oldS, newS, cohortRoster);
+    const next = map.size > 0 ? remapRecords(rec, map) : rec;
+    if (map.size > 0) {
+      (Object.keys(next) as (keyof ChangeRecords)[]).forEach((f) => patchGrade(sem, f, g, null, () => next[f]));
+    }
+    const stale = staleConfirmed(next.confirmedBaseSchedules, timetable);
+    const ex = (xs: string[]) => xs.slice(0, 5).join(", ") + (xs.length > 5 ? ` 외 ${xs.length - 5}명` : "");
+    return [
+      map.size > 0 && `학번이 바뀐 학생 ${map.size}명의 변경 신청·확정 기록을 새 학번으로 옮겼습니다(예: ${ex([...map].map(([a, b]) => `${a}→${b}`))}).`,
+      missing.length > 0 && `새 자료에서 찾지 못한 학생 ${missing.length}명은 그대로 두었습니다 — 변경 신청 표에 "학생을 찾을 수 없음"으로 나옵니다: ${ex(missing)}`,
+      stale.length > 0 && `확정한 학생 ${stale.length}명은 확정 시간표의 과목·타임이 새 타임별 시간표에 없습니다. 확인하세요: ${ex(stale)}`,
+    ].filter(Boolean).join("\n");
+  }
 
   // 1학기 변경 후 수강과목 → 2학기 "이전 수강과목". 2학년 자리는 "2학년 수강과목(1학기)", 3학년 자리는 "3학년 1학기 수강과목" 칸으로 들어간다.
   const handleCarryOver = () => {
@@ -399,14 +426,17 @@ export function ChangeSurveyTab() {
         readGrade<StudentTimeData[]>(sem, "parsedSampleData", cg, []).length > 0 ||
         Object.values(readGrade<TimetableGradeData>(sem, "timetableData", cg, {})).some((row) => Object.values(row || {}).some((c) => c?.subject));
       if (hasData && !window.confirm(`${SEMESTER_LABEL[sem]}의 이 학년에 이미 올려 둔 학생 데이터·타임별 시간표가 있습니다. 타임 배정 결과로 바꿀까요?`)) return false;
+      const oldStudents = readGrade<StudentTimeData[]>(sem, "parsedSampleData", cg, []);
       patchGrade<string | null>(sem, "sampleRawData", cg, null, () => p.binary);
       patchGrade<StudentTimeData[]>(sem, "parsedSampleData", cg, [], () => students);
       patchGrade(sem, "changeUploadNames", cg, { timetable: null, grade2Optional: null, grade3Sem1: null } as Record<string, string | null>, (cur) => ({ ...cur, timetable: p.label }));
       patchGrade<string[]>(sem, "timeSlots", cg, [], () => p.timetable.slots);
       patchGrade<string[]>(sem, "classCols", cg, [], () => p.timetable.cols);
       patchGrade<TimetableGradeData>(sem, "timetableData", cg, {}, () => p.timetable.cells);
+      const note = remapAfterReplace(sem, cg, oldStudents, students, p.timetable.cells);
       setSemester(sem);
       setChangeActiveGrade(cg);
+      if (note) window.alert(note);
       return true;
     };
   }

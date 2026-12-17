@@ -55,7 +55,12 @@ export function parseSampleBinary(bstr: string): StudentTimeData[] | null {
   return students;
 }
 
-export function useChangeUploads(changeActiveGrade: ChangeGradeKey, semester: ChangeSemester) {
+export function useChangeUploads(
+  changeActiveGrade: ChangeGradeKey,
+  semester: ChangeSemester,
+  /** 학생 파일을 다시 올렸을 때 신청·확정 기록의 학번을 새 파일에 맞춰 옮긴다(lib/remapIds). 돌려준 문구를 완료 알림에 덧붙인다. */
+  onStudentsReplaced?: (grade: ChangeGradeKey, oldStudents: StudentTimeData[], newStudents: StudentTimeData[]) => string,
+) {
   // 학년 자리(2학년/3학년)별 데이터는 입학년도 기준으로 보관한다(작업 학년도를 바꿔도 입학년도를 따라감 — year-data/useCohortState)
   // 학기(1학기/2학기)마다 저장소 이름이 따로다(lib/semester.ts).
   const n = (field: string) => changeStoreName(semester, field);
@@ -167,6 +172,7 @@ export function useChangeUploads(changeActiveGrade: ChangeGradeKey, semester: Ch
       setSampleRawData(prev => ({ ...prev, [changeActiveGrade]: bstr }));
       const students = parseSampleBinary(bstr);
       if (!students) return;
+      const oldStudents = parsedSampleData[changeActiveGrade] || [];
 
       setParsedSampleData(prev => ({
         ...prev,
@@ -174,7 +180,8 @@ export function useChangeUploads(changeActiveGrade: ChangeGradeKey, semester: Ch
       }));
       setChangeUploadNames(prev => ({ ...prev, [changeActiveGrade]: { ...prev[changeActiveGrade], timetable: file.name } }));
 
-      alert(`${changeActiveGrade === "grade2" ? "2학년" : "3학년"} 학생 데이터 ${students.length}명 파싱 완료!`);
+      const note = onStudentsReplaced?.(changeActiveGrade, oldStudents, students) ?? "";
+      alert(`${changeActiveGrade === "grade2" ? "2학년" : "3학년"} 학생 데이터 ${students.length}명 파싱 완료!${note ? `\n\n${note}` : ""}`);
     };
     reader.readAsBinaryString(file);
     e.target.value = "";
