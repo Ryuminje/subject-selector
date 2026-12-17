@@ -42,6 +42,7 @@ import {
 } from "../lib/assign";
 import { perTimeRows } from "../lib/gridModel";
 import { rosterFromMainSurvey, type MainSurveySnapshot } from "../lib/fromMainSurvey";
+import { carryOverPlacement, describeCarry } from "../lib/carryOver";
 import { applyIdGrade, displayIds, idGradeChoices, type IdGrade } from "../lib/idGrade";
 import { useYearData } from "../../year-data/YearDataContext";
 
@@ -357,7 +358,9 @@ export function useTimeAllocation(): TimeAllocationApi {
           setMessage({ text: error, kind: "error" });
           return prev;
         }
-        const next = stateForRoster(g, roster, "main", "", sectionHints);
+        // 다시 불러오는 경우 과목을 학기+과목명으로 짝지어 배치·분반 수·체크·인원 고정·확정을 이어받는다
+        const { state: next, report } = carryOverPlacement(g, stateForRoster(g, roster, "main", "", sectionHints), sectionHints);
+        const carry = describeCarry(report, next.confirmed);
         // 앞서 고른 기준 학번이 있으면 새로 불러온 명단에도 같은 기준을 적용한다
         if (g.idGrade && next.roster) {
           next.roster = { ...next.roster, students: applyIdGrade(next.roster.students, cohortRoster, g.idGrade).students };
@@ -367,8 +370,8 @@ export function useTimeAllocation(): TimeAllocationApi {
         if (summary?.closed.length) notes.push(`폐강 ${summary.closed.length}과목은 배정에서 뺐습니다(학생 신청 ${summary.droppedChoices}건 제외: ${summary.closed.join(", ")})`);
         if (summary?.unsettled.length) notes.push(`개설 반 수가 아직 확정되지 않은 ${summary.unsettled.length}과목은 기본 반 수로 잡았습니다 — 본조사 3단계에서 확정하세요(${summary.unsettled.join(", ")})`);
         setMessage({
-          text: `본조사에서 불러오기 완료: 학생 ${roster.students.length}명, 과목 ${roster.subjects.length}개${notes.length ? ` · ${notes.join(" · ")}` : ""}`,
-          kind: notes.length ? "error" : "info",
+          text: `본조사에서 불러오기 완료: 학생 ${roster.students.length}명, 과목 ${roster.subjects.length}개${notes.length ? ` · ${notes.join(" · ")}` : ""}${carry ? ` · ${carry}` : ""}`,
+          kind: notes.length || carry ? "error" : "info",
         });
         return { ...prev, [activeGrade]: next };
       });
