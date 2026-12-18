@@ -79,6 +79,8 @@ export interface LimitGroup extends TeacherLimit {
   note?: string; // 두 줄 시간표 비고 칸에 적을 말("부장"). 비면 안 적음
 }
 
+export type NoteChoice = "role" | "group" | "both";
+
 /** 교사 한 명의 실제 제한 = 자기 제한 + 든 묶음들(불가 칸은 합침, 하루 최대는 가장 작은 값) */
 export function limitOf(st: Pick<WeeklyYearState, "limits" | "limitGroups">, t: string): TeacherLimit | undefined {
   const own = st.limits[t];
@@ -103,6 +105,9 @@ export interface WeeklyYearState {
   classes: Partial<Record<Grade, number>>; // 비어 있으면 자동(명단) 또는 8
   assign: Record<string, string>; // Unit.key → 교사. 분담 수업은 "김교사 2, 이교사 1"(lib/units.ts parseShares)
   homeroom: Record<string, string>; // 반 "1-3" → 담임 교사(두 줄 시간표 내보내기의 담임 열)
+  roles?: Record<string, string>; // 교사 → 직책(시수배정표 "이름(강사)"에서 읽음). 두 줄 시간표 비고에 씀. 옛 저장 파일엔 없음
+  /** 직책과 교사 묶음 비고가 둘 다 있는 교사 → 비고에 적을 것. 없으면 둘 다 */
+  noteChoice?: Record<string, NoteChoice>;
   abbr: Record<string, string>; // 과목(또는 창체 이름) → 두 줄 시간표 칸에 적을 줄임말. 없으면 lib/export.ts shortName 기본값
   limits: Record<string, TeacherLimit>;
   limitGroups?: LimitGroup[]; // 옛 저장 파일엔 없음

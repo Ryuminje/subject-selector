@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, Play, Square, Undo2, X } from "lucide-react";
 import * as XLSX from "xlsx-js-style";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
-import { PRINCIPLES, fixedOf, specLabel, specOf, type Grade, type Placement, type Sem } from "../types";
+import { PRINCIPLES, fixedOf, specLabel, specOf, type Grade, type NoteChoice, type Placement, type Sem } from "../types";
 import { inputSig, solve, type SolveInput, type SolveOutput, type SolveProgress } from "../lib/solver";
 import { verify } from "../lib/verify";
 import { buildExport, fileNames, sheet1Workbook, timetableWorkbook, tooLong, twoRowWorkbook } from "../lib/export";
@@ -172,6 +172,9 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
       checked.hard.length ? `반드시 지킬 것 위반이 ${checked.hard.length}건 남아 있습니다.` : "",
       res.sig !== sig ? "결과를 계산한 뒤 입력이 바뀌었습니다." : "",
       kind !== "timetable" && exp.noTeacher.length ? `교사가 비어 있는 수업 ${exp.noTeacher.length}개는 이 파일에서 빠집니다.` : "",
+      kind === "twoRow" && exp.noteConflicts.some((c) => !c.chosen)
+        ? `직책과 교사 묶음 비고가 함께 있는 교사 ${exp.noteConflicts.filter((c) => !c.chosen).map((c) => c.teacher).join("·")} — 고르지 않아 비고에 둘 다 적습니다.`
+        : "",
     ].filter(Boolean);
     if (warn.length && !window.confirm([...warn, "그래도 내려받을까요?"].join("\n"))) return;
     const names = fileNames(workYear, sem);
@@ -420,6 +423,26 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
                   ))}
                 </div>
               </details>
+            )}
+            {exp && exp.noteConflicts.length > 0 && (
+              <div className="text-sm mt-2 p-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-900">
+                <p className="font-semibold">두 줄 시간표 비고 — 직책과 교사 묶음 비고가 함께 있는 교사 {exp.noteConflicts.length}명{exp.noteConflicts.some((c) => !c.chosen) && <span className="font-normal"> (고르지 않으면 둘 다 적습니다)</span>}</p>
+                <ul className="mt-1.5 space-y-1">
+                  {exp.noteConflicts.map((c) => {
+                    const cur = state.noteChoice?.[c.teacher];
+                    const opts: [NoteChoice, string][] = [["role", `직책 "${c.role}"`], ["group", `묶음 "${c.group}"`], ["both", `둘 다 "${c.role}·${c.group}"`]];
+                    return (
+                      <li key={c.teacher} className="flex flex-wrap items-center gap-1.5">
+                        <span className="w-20 font-medium">{c.teacher}</span>
+                        {opts.map(([k, label]) => (
+                          <button key={k} type="button" onClick={() => update((s) => ({ ...s, noteChoice: { ...s.noteChoice, [c.teacher]: k } }))}
+                            className={`px-2 py-0.5 rounded-lg border text-xs ${cur === k ? "bg-amber-600 border-amber-600 text-white" : "bg-white border-amber-300 hover:bg-amber-100"}`}>{label}</button>
+                        ))}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
             {exp && exp.noTeacher.length > 0 && (
               <details className="text-sm mt-2 text-amber-800">

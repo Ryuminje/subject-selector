@@ -178,6 +178,14 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.deepEqual(dg.noteOf, { 갑: "부장·학년부", 을: "부장" });
   const rg = XLSX.utils.sheet_to_json<(string | number)[]>(twoRowWorkbook(dg, st.frame, "", "", "").Sheets["전체 교사 시간표"], { header: 1, defval: "" });
   assert.deepEqual([rg[4][10], rg[6][10], rg[8][10]], ["부장·학년부", "부장", ""]);
+  assert.deepEqual(dg.noteConflicts, []);
+  // 직책(시수배정표) + 묶음 비고: 같은 말이면 한 번, 다르면 noteConflicts에 올리고 안 고르면 둘 다
+  const roleSt = { ...st, roles: { 을: "강사", 가: "강사" }, limitGroups: [{ id: "a", name: "부장교사", members: ["갑", "을"], blocked: [], note: "부장" }, { id: "k", name: "강사", members: ["가"], blocked: [], note: "강사" }] };
+  const dr = buildExport(us, roleSt, res, { 1: 2, 2: 0, 3: 1 });
+  assert.deepEqual(dr.noteOf, { 갑: "부장", 을: "강사·부장", 가: "강사" });
+  assert.deepEqual(dr.noteConflicts, [{ teacher: "을", role: "강사", group: "부장", chosen: false }]);
+  assert.equal(buildExport(us, { ...roleSt, noteChoice: { 을: "role" } }, res, { 1: 2, 2: 0, 3: 1 }).noteOf.을, "강사");
+  assert.equal(buildExport(us, { ...roleSt, noteChoice: { 을: "group" } }, res, { 1: 2, 2: 0, 3: 1 }).noteOf.을, "부장");
   const many = twoRowWorkbook({ ...d, teachers: Array.from({ length: 48 }, (_, i) => `t${i}`) }, { ...st.frame, days: ["월", "화", "수", "목", "금"], periods: { 월: 7, 화: 7, 수: 6, 목: 7, 금: 7 } }, "", "", "");
   assert.equal(many.Sheets["전체 교사 시간표"]["!cols"]![2].wch, 3.9); // 48명·34칸: A4 세로 한 장 비율(엑셀로 확인한 값)
   assert.deepEqual(["국", "통국어", "독서와 작문", "공강", "G심리학2", "G사회와2", "G심리"].map(cellText), ["국", "통국\n어", "독서\n와작", "공강", "G심리\n학2", "G사회\n와2", "G심리"]);
@@ -630,6 +638,19 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.equal(hr.checks.length, 1, JSON.stringify(hr.checks));
   assert.equal(hr.unmatched.length, 0, JSON.stringify(hr.unmatched));
   assert.equal(importHoursTable(book([["교사", "과목", "타임(동시수업명)/반"]]), hu, 2), null); // 시수배정표 아님
+  // "이름(강사)": 괄호 안이 직책이면 괄호 밖이 이름 — 강사 둘이 "강사" 한 명으로 합쳐지던 버그
+  const kr = importHoursTable(book([
+    ["", "과목명", "1학년", "", "소계", "총계"],
+    ["", "", 1, 2, "", ""],
+    ["체육3", "국어", 4, "", 4, 5],
+    ["무명(강사)", "진로(강사)", 1, "", 1, ""],
+    ["정보1", "국어", "", 4, 4, 5],
+    ["유명(시간강사)", "진로", "", 1, 1, ""],
+  ]), hu, 2)!;
+  assert.equal(kr.assign["1|2|국어|1-1"], "무명");
+  assert.equal(kr.assign["1|2|국어|1-2"], "유명");
+  assert.equal(kr.assign["1|2|진로|1-1"], "무명");
+  assert.deepEqual(kr.roles, { 무명: "강사", 유명: "시간강사" });
 
   // 2027 1학기 모양: 3학년 "A(1)" 칸이 반마다 도는 지정 과목이면 그 반(A타임 아님), 2학년 "B1·B2"는 B타임 안의 첫째·둘째 칸
   const h2: Unit[] = [

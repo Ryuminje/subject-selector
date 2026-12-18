@@ -727,11 +727,12 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
       }
       const hr = importHoursTable(buf, units, sem);
       if (hr) {
-        update((s) => ({ ...s, assign: { ...s.assign, ...hr.assign } }));
+        update((s) => ({ ...s, assign: { ...s.assign, ...hr.assign }, roles: { ...s.roles, ...hr.roles } }));
         setGaps({ sem, list: hr.gaps });
+        const roles = Object.entries(hr.roles);
         const nGap = hr.gaps.reduce((a, g) => a + g.conflicts.length + g.holes.length + g.unknown.length, 0);
         setMsg({
-          ok: `시수배정표(${sem}학기): 수업 ${Object.keys(hr.assign).length}개에 교사를 넣었습니다.${nGap ? ` 공강·진로 정리할 것 ${nGap}건 — 아래 '공강·진로 정리'에서 고르세요.` : ""}${hr.unmatched.length ? ` 수업을 찾지 못한 칸 ${hr.unmatched.length}건.` : ""}${hr.guessed.length ? ` 이름이 달라 짐작한 것 ${hr.guessed.length}건 — 맞는지 확인하세요.` : ""}${hr.checks.length ? ` 확인할 것 ${hr.checks.length}건.` : ""}`,
+          ok: `시수배정표(${sem}학기): 수업 ${Object.keys(hr.assign).length}개에 교사를 넣었습니다.${roles.length ? ` 직책 ${roles.map(([t, r]) => `${t}(${r})`).join("·")} — 두 줄 시간표 비고에 적습니다.` : ""}${nGap ? ` 공강·진로 정리할 것 ${nGap}건 — 아래 '공강·진로 정리'에서 고르세요.` : ""}${hr.unmatched.length ? ` 수업을 찾지 못한 칸 ${hr.unmatched.length}건.` : ""}${hr.guessed.length ? ` 이름이 달라 짐작한 것 ${hr.guessed.length}건 — 맞는지 확인하세요.` : ""}${hr.checks.length ? ` 확인할 것 ${hr.checks.length}건.` : ""}`,
           errs: [...hr.unmatched.map((x) => `수업을 찾지 못함: ${x}`), ...hr.guessed.map((x) => `이름이 달라 짐작함: ${x}`), ...hr.checks.map((x) => `확인: ${x}`)],
         });
         return;

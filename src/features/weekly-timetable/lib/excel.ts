@@ -340,6 +340,9 @@ export function exportApin(rows: ApinRows, fileName: string) {
 // "B1"·"B2" 칸: B타임 안의 첫째·둘째 칸(같은 과목이 그 타임에 여럿일 때 이름 끝 숫자, 없으면 칸 순서).
 // 공강·진로는 반마다 교사 한 명이어야 하므로, 한 반에 둘 이상이 적혔거나 반을 알 수 없으면 넣지 않고 gaps 로 돌려준다.
 
+/** 괄호 안에 이름 대신 적히는 직책("이름(강사)") */
+const ROLE = /^(시간)?강사$|^(기간제|순회|겸임)(교사)?$/;
+
 /** 반마다 교사 한 명이어야 하는 수업(공강·진로)의 이름. 아니면 "" */
 export const gapKind = (subject: string): "" | "공강" | "진로" => {
   const s = subject.replace(/\s/g, "");
@@ -357,6 +360,7 @@ export interface GapReport {
 }
 export interface HoursResult {
   assign: Record<string, string>;
+  roles: Record<string, string>; // 교사 → 직책("이름(강사)"의 강사)
   guessed: string[];
   unmatched: string[];
   checks: string[]; // 총계와 칸 합이 다름, 읽지 못한 칸, 시간 합이 수업과 다름 등
@@ -378,7 +382,13 @@ export function importHoursTable(buf: ArrayBuffer, units: Unit[], sem: Sem): Hou
   const gapClaims = new Map<string, GapClaim[]>(); // 공강·진로 수업 key → 적은 사람들
   const gapUnknown = new Map<string, GapClaim[]>(); // `${grade}|${kind}`
   const claimed = new Map<string, Record<string, number>>();
-  const pname = (v: string) => (/\(([가-힣]{1,5})\)/.exec(v)?.[1] ?? v).trim();
+  // "미술 (이름)"이면 괄호 안, "이름(강사)"처럼 괄호 안이 직책이면 괄호 밖
+  const roles: Record<string, string> = {};
+  const pname = (v: string) => {
+    const m = /^(.*?)\s*\(([가-힣]{1,5})\)/.exec(v);
+    return (m ? (ROLE.test(m[2]) ? m[1] : m[2]) : v).trim();
+  };
+  const roleOf = (v: string) => /\(([가-힣]{1,5})\)/.exec(v)?.[1].match(ROLE)?.[0] ?? "";
   const claim = (g: Grade, kind: string, teacher: string, hours: number) => {
     const c = claimed.get(`${g}|${kind}`) ?? {};
     c[teacher] = (c[teacher] ?? 0) + hours;
@@ -387,7 +397,7 @@ export function importHoursTable(buf: ArrayBuffer, units: Unit[], sem: Sem): Hou
   const unknownGap = (g: Grade, kind: string, c: GapClaim) => gapUnknown.set(`${g}|${kind}`, [...(gapUnknown.get(`${g}|${kind}`) ?? []), c]);
 
   type Cell = { who: string; subject: string; g: Grade; token: string; pos: number; hours: number; where: string; sub?: boolean };
-  type Block = { codeName: string; name: string; total: number; sum: number; where: string; cells: Cell[] };
+  type Block = { codeName: string; name: string; role: string; total: number; sum: number; where: string; cells: Cell[] };
   const blocks: Block[] = [];
 
   // 1) 읽기: 블록마다 칸을 모은다(이름 줄이 코드 줄 아래에 오므로 교사 이름은 블록이 끝난 뒤 정함)
@@ -421,17 +431,17 @@ export function importHoursTable(buf: ArrayBuffer, units: Unit[], sem: Sem): Hou
       const tot = s(r[totalCol]);
       if (/^\d+/.test(tot)) {
         if (!/^\d+$/.test(tot)) checks.push(`${sheet} ${i + 1}행: 총계 칸에 "${tot.replace(/\s+/g, " ")}" — 앞 숫자만 읽음`);
-        block = { codeName: "", name: "", total: parseInt(tot, 10), sum: 0, where: `${sheet} ${i + 1}행`, cells: [] };
+        block = { codeName: "", name: "", role: "", total: parseInt(tot, 10), sum: 0, where: `${sheet} ${i + 1}행`, cells: [] };
         blocks.push(block);
       }
       if (!block) continue;
       const a = s(r[0]);
       if (a && /\d$/.test(a)) block.codeName ||= a;
-      else if (a) block.name ||= pname(a);
+      else if (a && !block.name) [block.name, block.role] = [pname(a), roleOf(a)];
       let subject = s(r[1]);
       let who = "";
       const mw = /^(.*?)\s*\(([가-힣]{2,5})\)$/.exec(subject);
-      if (mw) [subject, who] = [mw[1], mw[2]];
+      if (mw) [subject, who] = [mw[1], ROLE.test(mw[2]) ? "" : mw[2]];
       subject = subject.replace(/\s*\(\d\)$/, "").trim();
       if (!subject) continue;
       const where = `${sheet} ${i + 1}행`;
@@ -536,6 +546,7 @@ export function importHoursTable(buf: ArrayBuffer, units: Unit[], sem: Sem): Hou
   };
   for (const b of blocks) {
     const name = b.name || b.codeName || b.where;
+    if (b.role && b.name) roles[b.name] = b.role;
     if (b.sum !== b.total) checks.push(`${b.where} ${name}: 칸에 적힌 시간 ${b.sum} ≠ 총계 ${b.total}`);
     for (const c of b.cells) place(c.who || name, c);
   }
@@ -573,5 +584,5 @@ export function importHoursTable(buf: ArrayBuffer, units: Unit[], sem: Sem): Hou
       if (conflicts.length || unknown.length || (holes.length && claimed.has(`${g}|${kind}`)))
         gaps.push({ grade: g, kind, conflicts, holes, unknown, claimed: claimed.get(`${g}|${kind}`) ?? {} });
     }
-  return { assign, guessed: [...guessed], unmatched, checks, gaps };
+  return { assign, roles, guessed: [...guessed], unmatched, checks, gaps };
 }
