@@ -25,11 +25,11 @@ const CAND_ROW = {
 };
 /** 한 번 시도의 계산 횟수(예전 '꼼꼼히') */
 const ITER = 3_000_000;
-/** 연속 몇 번 더 나아지지 않으면 반복을 멈출지 — 확인 필요(사용자와 정한 기본값) */
-const PATIENCE = 5;
+/** 최대 몇 번 시도할지(사용자 지시 2026-12-18: 연속 5번 안 나아지면 멈추던 것을 999번까지). 중지로 언제든 멈춤 */
+const MAX_TRIES = 999;
 type Score = { hard: number; soft: number };
-/** 반복 계산 상태: 몇 번째 시도인지, 연속 몇 번 나아지지 않았는지, 지금까지 가장 좋은 결과(검사기로 센 수) */
-type Loop = { attempt: number; stale: number; best: (Score & { attempt: number }) | null; lastMs: number; stopped: boolean };
+/** 반복 계산 상태: 몇 번째 시도인지, 지금까지 가장 좋은 결과(검사기로 센 수) */
+type Loop = { attempt: number; best: (Score & { attempt: number }) | null; lastMs: number; stopped: boolean };
 
 /** 반복 계산 중 진행 창: 몇 번째 시도·이번 시도 진행·지금까지 가장 좋은 결과·중지 */
 function SolveDialog({ loop, prog, onStop }: { loop: Loop; prog: SolveProgress | null; onStop: () => void }) {
@@ -37,9 +37,9 @@ function SolveDialog({ loop, prog, onStop }: { loop: Loop; prog: SolveProgress |
   return (
     <div className="fixed inset-0 z-50 bg-stone-900/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="배치 계산 진행">
       <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 w-full max-w-md p-6">
-        <h3 className="font-bold text-stone-800 text-lg mb-1">배치 계산 중 — {loop.attempt}회째 시도</h3>
+        <h3 className="font-bold text-stone-800 text-lg mb-1">배치 계산 중 — {loop.attempt}/{MAX_TRIES}회째 시도</h3>
         <p className="text-xs text-stone-500 mb-4">
-          꼼꼼히 계산을 출발점을 바꿔 가며 되풀이합니다. 연속 {PATIENCE}번 더 나아지지 않거나 위반·원칙 어긋남이 0건이면 멈춥니다.
+          꼼꼼히 계산을 출발점을 바꿔 가며 되풀이합니다. {MAX_TRIES}번을 다 하거나 위반·원칙 어긋남이 0건이면 멈춥니다. 중간에 멈추려면 아래 중지를 누르세요.
           {loop.lastMs > 0 && <> 지난 시도 {Math.round(loop.lastMs / 1000)}초.</>}
         </p>
         <div className="h-2 bg-stone-100 rounded-full overflow-hidden">
@@ -57,7 +57,7 @@ function SolveDialog({ loop, prog, onStop }: { loop: Loop; prog: SolveProgress |
           )}
         </div>
         <p className="text-xs text-stone-500 mb-4">
-          연속 {loop.stale}/{PATIENCE}번 나아지지 않음 · 못 놓은 수업은 겹침·불가 칸 같은 &lsquo;반드시 지킬 것 위반&rsquo;으로 셉니다.
+          못 놓은 수업은 겹침·불가 칸 같은 &lsquo;반드시 지킬 것 위반&rsquo;으로 셉니다.
         </p>
         <button onClick={onStop} className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-stone-700 hover:bg-stone-600 text-white text-sm font-medium rounded-xl shadow">
           <Square className="w-4 h-4" />중지 — 지금까지 가장 좋은 결과 쓰기
@@ -120,7 +120,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     setNote(msg);
   };
   // 꼼꼼히 계산을 출발점을 바꿔 가며 되풀이. 끝날 때마다 검사기로 세어 더 나으면(위반 적은 것 → 원칙 어긋남 적은 것) 바로 저장하므로
-  // 중지하면 끝난 시도 중 가장 좋은 결과가 남음. 위반·어긋남 0이거나 연속 PATIENCE번 나아지지 않으면 멈춤.
+  // 중지하면 끝난 시도 중 가장 좋은 결과가 남음. 위반·어긋남 0이거나 MAX_TRIES번을 다 하면 멈춤.
   const run = () => {
     if (res?.edits?.length && !window.confirm(`손으로 바꾼 ${res.edits.length}건이 사라집니다. 다시 계산할까요?`)) return;
     setPicked(null);
@@ -128,7 +128,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     setNote("");
     const base = { units: semUnits, st: state, classes, iterations: ITER };
     const start = res?.seed ?? 0; // 다시 누르면 다른 출발점
-    const L: Loop = { attempt: 0, stale: 0, best: null, lastMs: 0, stopped: false };
+    const L: Loop = { attempt: 0, best: null, lastMs: 0, stopped: false };
     loopRef.current = L;
     const next = () => {
       L.attempt++;
@@ -142,11 +142,10 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
         L.lastMs = out.ms;
         if (!L.best || sc.hard < L.best.hard || (sc.hard === L.best.hard && sc.soft < L.best.soft)) {
           L.best = { ...sc, attempt: L.attempt };
-          L.stale = 0;
           save(out, seed);
-        } else L.stale++;
+        }
         if (!L.best.hard && !L.best.soft) finish(`${L.attempt}번 시도 — 위반·원칙 어긋남이 모두 0건이라 멈췄습니다.`);
-        else if (L.stale >= PATIENCE) finish(`${L.attempt}번 시도 — 연속 ${PATIENCE}번 더 나아지지 않아 멈췄습니다. 가장 좋은 결과(${scoreText(L.best)})를 썼습니다.`);
+        else if (L.attempt >= MAX_TRIES) finish(`${L.attempt}번 시도를 모두 마쳤습니다. 가장 좋은 결과(${scoreText(L.best)})를 썼습니다.`);
         else next();
       });
     };
@@ -239,7 +238,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
           <button onClick={run} disabled={!semUnits.length || !!loop} className="flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-sm font-medium rounded-xl shadow">
             <Play className="w-4 h-4" />{res ? "다시 계산(다른 출발점)" : "배치 계산"}
           </button>
-          <span className="text-sm text-stone-500 ml-2">{sem}학기 수업 {semUnits.length}개 · 꼼꼼히 계산을 위반·원칙 어긋남이 더 줄지 않을 때까지(연속 {PATIENCE}번) 되풀이합니다</span>
+          <span className="text-sm text-stone-500 ml-2">{sem}학기 수업 {semUnits.length}개 · 꼼꼼히 계산을 출발점을 바꿔 최대 {MAX_TRIES}번 되풀이합니다(중지하면 그때까지 가장 좋은 결과)</span>
         </div>
         {note && !loop && <p className="mt-3 text-sm border rounded-lg px-3 py-1.5 bg-violet-50 border-violet-200 text-violet-900">{note}</p>}
         {loop && <SolveDialog loop={loop} prog={prog} onStop={stop} />}
