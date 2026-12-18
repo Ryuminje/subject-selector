@@ -4,7 +4,7 @@
 // 이 탭 자료는 cohortStore("weekly.year")에 있어 기초자료 번들(base)로 저장·불러오기됩니다. 저장/불러오기 버튼은 다른 탭과 같은 번들 로직.
 
 import React, { useRef, useState } from "react";
-import { CalendarDays, FolderOpen, Save } from "lucide-react";
+import { Ban, ClipboardCheck, FolderOpen, LayoutGrid, List, Play, Save, Scale, UserCheck } from "lucide-react";
 import { useWeeklyTimetable } from "@/features/weekly-timetable/hooks/useWeeklyTimetable";
 import { AssignStep, CheckStep, FrameStep, LimitsStep, PrinciplesStep, UnitsStep } from "@/features/weekly-timetable/components/WeeklySteps";
 import { SolveStep } from "@/features/weekly-timetable/components/SolveStep";
@@ -14,13 +14,13 @@ import { BACKUP_ACCEPT, readBackupFile, saveBackupFile } from "@/features/year-d
 import { JsonExportButton } from "@/features/year-data/components/JsonExportButton";
 
 const STEPS = [
-  { key: "frame", label: "① 주간 틀" },
-  { key: "units", label: "② 수업 목록" },
-  { key: "assign", label: "③ 교사 배정" },
-  { key: "limits", label: "④ 교사 제한" },
-  { key: "check", label: "⑤ 시수·점검" },
-  { key: "principles", label: "⑥ 원칙" },
-  { key: "solve", label: "⑦ 배치" },
+  { key: "frame", label: "주간 틀", icon: LayoutGrid },
+  { key: "units", label: "수업 목록", icon: List },
+  { key: "assign", label: "교사 배정", icon: UserCheck },
+  { key: "limits", label: "교사 제한", icon: Ban },
+  { key: "check", label: "시수·점검", icon: ClipboardCheck },
+  { key: "principles", label: "원칙", icon: Scale },
+  { key: "solve", label: "배치", icon: Play },
 ] as const;
 type StepKey = (typeof STEPS)[number]["key"];
 
@@ -74,9 +74,8 @@ export function WeeklyTimetableTab() {
     <>
       <header className="flex-none px-10 py-5 border-b border-stone-200 bg-white/60 backdrop-blur-sm flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3 flex-wrap w-full">
-          <h1 className="text-2xl font-extrabold tracking-tight text-stone-900 break-keep flex items-center gap-2">
-            <CalendarDays className="w-6 h-6 text-violet-600 shrink-0" />
-            시간표 작성
+          <h1 className="text-2xl font-extrabold tracking-tight text-stone-900 break-keep">
+            명신고등학교 시간표 작성
           </h1>
           <div className="flex flex-wrap gap-2 min-w-0 sm:shrink-0">
             <input type="file" accept={BACKUP_ACCEPT} className="hidden" ref={fileInputRef} onChange={handleLoadBackup} />
@@ -93,35 +92,38 @@ export function WeeklyTimetableTab() {
             <JsonExportButton onClick={() => handleSaveBackup(false)} />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {/* 학기 하나씩 짠다: ①~⑦ 모두 고른 학기만 다룸(주간 틀·교사 제한·원칙도 학기마다 따로) */}
-          <div className="flex rounded-xl border border-violet-300 overflow-hidden mr-2" role="group" aria-label="학기">
+        <div className="w-full">
+          <div className="flex gap-2 p-1 bg-stone-100/80 backdrop-blur-md rounded-2xl border border-stone-200 w-fit overflow-x-auto max-w-[calc(100vw-120px)] scrollbar-hide">
+            {STEPS.map((s, i) => (
+              <button key={s.key} onClick={() => setStep(s.key)} className={`flex flex-col items-center gap-0.5 px-5 py-2 rounded-xl font-medium transition-all duration-300 whitespace-nowrap shrink-0 ${step === s.key ? 'bg-white text-stone-900 shadow-md border border-stone-200' : 'text-stone-500 hover:text-stone-800 hover:bg-white/70'}`}>
+                <span className="text-[10px] tracking-wider font-semibold opacity-50">{i + 1}단계</span>
+                <div className="flex items-center gap-1.5"><s.icon className="w-4 h-4" /><span>{s.label}</span>
+                  {s.key === "check" && blockers > 0 && <span className="px-1.5 rounded-full bg-rose-600 text-white text-xs">{blockers}</span>}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto p-4 pb-24">
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-stone-200 bg-white/70 px-4 py-3">
+          {/* 학기 하나씩 짠다: 1~7단계 모두 고른 학기만 다룸(주간 틀·교사 제한·원칙도 학기마다 따로) */}
+          <div className="flex gap-1 rounded-xl bg-stone-100 p-1 border border-stone-200" role="group" aria-label="학기">
             {([1, 2] as const).map((s) => (
               <button
                 key={s}
                 onClick={() => api.setSem(s)}
                 aria-pressed={api.sem === s}
-                className={`px-4 py-2 text-sm font-bold transition-all ${api.sem === s ? "bg-violet-600 text-white" : "bg-white text-violet-700 hover:bg-violet-50"}`}
+                className={`px-5 py-1.5 rounded-lg text-sm font-semibold transition-all ${api.sem === s ? "bg-white text-violet-700 shadow border border-stone-200" : "text-stone-500 hover:text-stone-800"}`}
               >
                 {s}학기
               </button>
             ))}
           </div>
-          {STEPS.map((s) => (
-            <button
-              key={s.key}
-              onClick={() => setStep(s.key)}
-              className={`px-4 py-2 rounded-xl text-sm font-medium transition-all whitespace-nowrap ${step === s.key ? "bg-amber-500 text-white shadow" : "text-stone-600 hover:bg-stone-100"}`}
-            >
-              {s.label}
-              {s.key === "check" && blockers > 0 && <span className="ml-1.5 px-1.5 rounded-full bg-rose-600 text-white text-xs">{blockers}</span>}
-            </button>
-          ))}
           <span className="ml-auto text-sm text-stone-500">{api.sem}학기 수업 {api.units.length}개 · 교사 {api.loads.length}명</span>
         </div>
-      </header>
-
-      <div className="px-10 py-6" key={api.sem}>
+        <div className="bg-white/70 backdrop-blur-xl border border-stone-200 rounded-3xl p-8 shadow-xl" key={api.sem}>
         {step === "frame" && <FrameStep api={api} />}
         {step === "units" && <UnitsStep api={api} />}
         {step === "assign" && <AssignStep api={api} />}
@@ -129,6 +131,7 @@ export function WeeklyTimetableTab() {
         {step === "check" && <CheckStep api={api} />}
         {step === "principles" && <PrinciplesStep api={api} />}
         {step === "solve" && <SolveStep api={api} />}
+        </div>
       </div>
     </>
   );

@@ -5,7 +5,7 @@
 // 저장은 기존 탭들의 "저장/불러오기" 번들에 window.getTimeAllocBackup/loadTimeAllocBackup 로 합류.
 
 import React, { useRef } from "react";
-import { CalendarClock, Calculator, FolderOpen, Save } from "lucide-react";
+import { Calculator, FolderOpen, LayoutGrid, Save, Upload, Users } from "lucide-react";
 import type { GradeKey } from "../../types";
 import { GradeTabs } from "../../features/main-survey/components/GradeTabs";
 import { useTimeAllocation } from "../../features/time-allocation/hooks/useTimeAllocation";
@@ -24,9 +24,9 @@ import { BACKUP_ACCEPT, readBackupFile, saveBackupFile } from "@/features/year-d
 import { JsonExportButton } from "@/features/year-data/components/JsonExportButton";
 
 const STEPS = [
-  { key: "input", label: "① 데이터 입력" },
-  { key: "alloc", label: "② 타임 배정" },
-  { key: "student", label: "③ 학생별 결과" },
+  { key: "input", label: "데이터 입력", icon: Upload },
+  { key: "alloc", label: "타임 배정", icon: LayoutGrid },
+  { key: "student", label: "학생별 결과", icon: Users },
 ] as const;
 type StepKey = (typeof STEPS)[number]["key"];
 
@@ -132,9 +132,8 @@ export function TimeAllocationTab() {
     <>
       <header className="flex-none px-10 py-5 border-b border-stone-200 bg-white/60 backdrop-blur-sm flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3 flex-wrap w-full">
-          <h1 className="text-2xl font-extrabold tracking-tight text-stone-900 break-keep flex items-center gap-2">
-            <CalendarClock className="w-6 h-6 text-amber-600 shrink-0" />
-            선택과목 타임(구획) 배정
+          <h1 className="text-2xl font-extrabold tracking-tight text-stone-900 break-keep">
+            명신고등학교 선택과목 타임(구획) 배정
           </h1>
           <div className="flex flex-wrap gap-2 min-w-0 sm:shrink-0">
             <input
@@ -163,40 +162,37 @@ export function TimeAllocationTab() {
             <JsonExportButton onClick={() => handleSaveBackup(false)} />
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {STEPS.map((s) => (
+        <div className="w-full flex flex-wrap items-center gap-2">
+          <div className="flex gap-2 p-1 bg-stone-100/80 backdrop-blur-md rounded-2xl border border-stone-200 w-fit overflow-x-auto max-w-[calc(100vw-120px)] scrollbar-hide">
+            {STEPS.map((s, i) => (
+              <button key={s.key} onClick={() => setStep(s.key)} className={`flex flex-col items-center gap-0.5 px-5 py-2 rounded-xl font-medium transition-all duration-300 whitespace-nowrap shrink-0 ${step === s.key ? 'bg-white text-stone-900 shadow-md border border-stone-200' : 'text-stone-500 hover:text-stone-800 hover:bg-white/70'}`}>
+                <span className="text-[10px] tracking-wider font-semibold opacity-50">{i + 1}단계</span>
+                <div className="flex items-center gap-1.5"><s.icon className="w-4 h-4" /><span>{s.label}</span></div>
+              </button>
+            ))}
+          </div>
+          <div className="ml-auto flex gap-2 p-1 bg-stone-100/80 backdrop-blur-md rounded-2xl border border-stone-200 w-fit overflow-x-auto max-w-[calc(100vw-120px)] scrollbar-hide">
             <button
-              key={s.key}
-              onClick={() => setStep(s.key)}
-              className={`px-4 py-2 rounded-xl text-sm font-medium transition-all whitespace-nowrap ${
-                step === s.key ? "bg-amber-500 text-white shadow" : "text-stone-600 hover:bg-stone-100"
-              }`}
+              onClick={() => setStep("teacher")}
+              title="한 구획에 함께 돌릴 과목·학점과 반 수로 최소 교사 수를 계산하고 실제 배치표를 만듭니다."
+              className={`flex flex-col items-center gap-0.5 px-5 py-2 rounded-xl font-medium transition-all duration-300 whitespace-nowrap shrink-0 ${step === "teacher" ? 'bg-white text-stone-900 shadow-md border border-stone-200' : 'text-stone-500 hover:text-stone-800 hover:bg-white/70'}`}
             >
-              {s.label}
+              <span className="text-[10px] tracking-wider font-semibold opacity-50">도구</span>
+              <div className="flex items-center gap-1.5"><Calculator className="w-4 h-4" /><span>교사 수 계산기</span></div>
             </button>
-          ))}
-          <button
-            onClick={() => setStep("teacher")}
-            title="한 구획에 함께 돌릴 과목·학점과 반 수로 최소 교사 수를 계산하고 실제 배치표를 만듭니다."
-            className={`ml-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium transition-all whitespace-nowrap ${
-              step === "teacher"
-                ? "bg-amber-500 text-white shadow"
-                : "text-stone-600 border border-stone-200 hover:bg-stone-100"
-            }`}
-          >
-            <Calculator className="w-4 h-4" /> 교사 수 계산기
-          </button>
+          </div>
         </div>
       </header>
 
-      <div className="px-10 py-6">
-        <GradeTabs activeGrade={api.activeGrade} setActiveGrade={api.setActiveGrade} />
+      <div className="flex-1 overflow-y-auto p-4 pb-24">
         {step === "input" && (
           <BaseDataNotice
             grade={api.activeGrade}
             students={(api.state.roster?.students ?? []).map((s) => ({ id: s.id, name: s.name }))}
           />
         )}
+        <div className="bg-white/70 backdrop-blur-xl border border-stone-200 rounded-3xl p-8 shadow-xl">
+        <GradeTabs activeGrade={api.activeGrade} setActiveGrade={api.setActiveGrade} />
         {step === "input" &&<DataInputStep api={api} onLoadFromMain={loadFromMain} />}
         {step === "alloc" && <AllocationGridStep api={api} fileLabel={GRADE_FILE_LABEL[api.activeGrade]} />}
         {/* 계산기는 끄지 않고 숨기기만 합니다 — 단계를 옮겼다 오면 입력이 지워져 버립니다(실제로 겪음). */}
@@ -210,6 +206,7 @@ export function TimeAllocationTab() {
             getMainFileData={mainFileData}
           />
         )}
+        </div>
       </div>
     </>
   );
