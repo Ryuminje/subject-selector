@@ -6,6 +6,8 @@ import type { StudentTimeData } from "../../../types";
 import { normalizeSubject, sameSubject } from "../lib/subjectMatch";
 import { changeStoreName, lookupHistoryById, type ChangeSemester } from "../lib/semester";
 import { useYearData } from "../../year-data/YearDataContext";
+import type { RosterStudent } from "../../year-data/lib/roster";
+import { mergeMoves } from "../lib/mergeMoves";
 
 export interface ChangeLogEntry {
   beforeStr: string;
@@ -59,6 +61,22 @@ export function useElectiveChanges(
   // 쌓아두고, 확정 취소를 누를 때마다 한 단계씩 그 이전 상태로 되돌아간다.
   const [confirmHistory, setConfirmHistory] = useCohortState<ChangeGradeKey, PreConfirmSnapshot[]>(n("confirmHistory"), CHANGE_OFFSETS, []);
 
+  const runCtx = useMemo<RunCtx>(() => ({
+    parsedSampleData, confirmedBaseSchedules, timetableData, timeSlots, classCols, lockedSubjects,
+    grade2HistoryData, grade3Sem1HistoryData, roster, workYear,
+  }), [parsedSampleData, confirmedBaseSchedules, timetableData, timeSlots, classCols, lockedSubjects, grade2HistoryData, grade3Sem1HistoryData, roster, workYear]);
+
+  // 신청자만 적용한 결과(학년별). 자동 분배 목록에 기대지 않아야 아래 effect와 서로 물고 돌지 않는다.
+  const applicantResult = useMemo(() => {
+    const out: Record<ChangeGradeKey, RunResult> = { grade2: { log: {}, finalSchedules: {} }, grade3: { log: {}, finalSchedules: {} } };
+    if (!parsedSampleData || (!parsedSampleData.grade2.length && !parsedSampleData.grade3.length) || !electiveChanges) return out;
+    (['grade2', 'grade3'] as ChangeGradeKey[]).forEach(grade => {
+      const changes = (electiveChanges[grade] || []).map(c => ({ ...c, source: 'applicant' as const }));
+      out[grade] = runChanges(runCtx, grade, changes, !!enableOptimization[grade]);
+    });
+    return out;
+  }, [runCtx, parsedSampleData, electiveChanges, enableOptimization]);
+
   // --- Global Load Balancer (Auto-Balancing) ---
   useEffect(() => {
     if (!enableOptimization[changeActiveGrade]) {
@@ -100,8 +118,10 @@ export function useElectiveChanges(
       ...Object.keys(gradeConfirmedSchedules),
     ]);
 
+    // 신청자는 신청을 반영한 최종 시간표로 센다 — 신청 때문에 생긴 쏠림까지 보고 남은 학생을 옮긴다.
+    const applicantFinal = applicantResult[changeActiveGrade].finalSchedules;
     students.forEach(s => {
-      vSchedules[s.id] = { ...(gradeConfirmedSchedules[s.id] ?? s.timeSlotMap) };
+      vSchedules[s.id] = { ...(applicantFinal[s.id] ?? gradeConfirmedSchedules[s.id] ?? s.timeSlotMap) };
     });
 
     // 인원은 "반(칸)" 단위로 센다. 같은 타임에 같은 과목이 여러 칸(현대사회와 윤리1·윤리2)으로 열려 있으면
@@ -301,495 +321,27 @@ export function useElectiveChanges(
        [changeActiveGrade]: sortedGenerated
     }));
 
-  }, [enableOptimization, electiveChanges, parsedSampleData, timetableData, timeSlots, classCols, changeActiveGrade, confirmedBaseSchedules, lockedSubjects]);
+  }, [enableOptimization, electiveChanges, applicantResult, parsedSampleData, timetableData, timeSlots, classCols, changeActiveGrade, confirmedBaseSchedules, lockedSubjects]);
 
+  // 신청자 결과 — 자동 분배(위 effect)가 이 결과를 고정한 채 남은 학생을 옮기므로 자동 분배 목록에는 기대지 않는다.
+  // 화면·내보내기에 쓰는 전체 결과 = 신청자 결과 + 자동 분배(신청자가 아닌 학생의 타임 맞바꾸기)를 차례로 적용한 결과.
   const pendingResult = useMemo(() => {
     // 학년별로 따로 담습니다 — 학번이 두 학년 명단에 겹치면(예: 학년 초 학번 미갱신) 한 맵에
     // 합칠 경우 3학년 신청 결과가 2학년 화면·명단·내보내기에도 섞여 나옵니다(실제로 겪음).
     const logByGrade: Record<ChangeGradeKey, Record<string, ChangeLogEntry[]>> = { grade2: {}, grade3: {} };
     const finalSchedules: Record<ChangeGradeKey, Record<string, Record<string, string>>> = { grade2: {}, grade3: {} };
-    if (!parsedSampleData || (!parsedSampleData.grade2.length && !parsedSampleData.grade3.length) || !electiveChanges) {
-      return { log: logByGrade, finalSchedules };
-    }
-
-    (['grade2', 'grade3'] as ('grade2' | 'grade3')[]).forEach(grade => {
-      const log = logByGrade[grade];
-      const gradeConfirmedSchedules = confirmedBaseSchedules[grade] || {};
-      const upperChanges = (electiveChanges[grade] || []).map(c => ({ ...c, source: 'applicant' as const }));
-      const lowerChanges = (electiveChangesArbitrary[grade] || []).map(c => ({ ...c, source: 'arbitrary' as const }));
-      const changes = [...upperChanges, ...lowerChanges];
-      const studentsInGrade = parsedSampleData[grade] || [];
-      const gradeTimetable = timetableData[grade] || {};
-      const gradeTimeSlots = timeSlots[grade] || [];
-      const gradeCols = classCols[grade] || [];
-      // 교체 불가 과목: 변경 전·후 과목이 될 수 없고, 이 과목을 듣는 학생의 그 칸은 다른 교체로 밀려 옮겨지지도 않는다.
-      const gradeLocked = lockedSubjects[grade] || [];
-      const isLocked = (subject: string | undefined): boolean => !!subject && gradeLocked.some(l => sameSubject(l, subject));
-      const lockedRequestSubject = (c: { beforeSubject: string; afterSubject: string }): string | undefined =>
-        [c.beforeSubject, c.afterSubject].find(s => isLocked(s));
-
-      // Build a map: timeslot -> Set of subjects available in that timeslot
-      const subjectsInTimeSlot: Record<string, Set<string>> = {};
-      gradeTimeSlots.forEach((slot: string) => {
-        subjectsInTimeSlot[slot] = new Set<string>();
-        gradeCols.forEach((col: string) => {
-          const subj = gradeTimetable[slot]?.[col]?.subject?.trim();
-          if (subj) {
-            subjectsInTimeSlot[slot].add(subj);
-          }
-        });
-      });
-
-      const subjectExistsInSlot = (subject: string, slot: string): boolean => {
-        const subjects = subjectsInTimeSlot[slot];
-        if (!subjects) return false;
-        for (const s of subjects) if (sameSubject(s, subject)) return true;
-        return false;
-      };
-
-      const findSlotsWithSubject = (subject: string): string[] => {
-        const slots: string[] = [];
-        for (const slot of gradeTimeSlots) {
-          if (subjectExistsInSlot(subject, slot)) slots.push(slot);
-        }
-        return slots;
-      };
-
-      // 학생이 beforeSlot 이 아닌 다른 타임에 이미 신청한 afterSubject 를 듣고 있으면 그
-      // 타임을 돌려줍니다. 매칭 알고리즘은 "한 타임에 한 과목"만 보고 동작해서, 이미 다른
-      // 타임에 같은 과목을 듣는 학생이 그 과목으로 변경 신청해도 그냥 정상 처리해버립니다
-      // (그 학생이 같은 과목을 두 타임에 걸쳐 듣게 됨) — 이걸 잡아 경고로 보여주는 용도.
-      const findExistingSlot = (sched: Record<string, string>, subject: string, excludeSlot: string): string | null => {
-        for (const [slot, subj] of Object.entries(sched)) {
-          if (slot !== excludeSlot && subj && sameSubject(subj, subject)) return slot;
-        }
-        return null;
-      };
-      // "다년도 분석"(useStep6Data)과 같은 이전 학기 이수 기록 — 신청후 과목을 예전에 이미
-      // 들었으면(2학년: 1학기 기록, 3학년: 2학년 전체 + 3학년 1학기 기록) 잡아냅니다.
-      // 진급으로 학번이 바뀐 학생은 명단의 다른 학번으로도 찾는다.
-      const lookupHistory = (map: Record<string, string[]>, studentId: string): string[] =>
-        // 학번이 입학년도를 넘어 겹칠 수 있어, 이 학년 자리 학생들의 입학년도 명단으로만 다른 학번을 찾는다
-        lookupHistoryById(map, studentId, roster.filter((r) => r.cohort === workYear - CHANGE_OFFSETS[grade]));
-      const completedBeforeOf = (studentId: string): string[] => {
-        if (grade === "grade2") return lookupHistory(grade2HistoryData.grade2 || {}, studentId);
-        return [
-          ...lookupHistory(grade2HistoryData.grade3 || {}, studentId),
-          ...lookupHistory(grade3Sem1HistoryData.grade3 || {}, studentId),
-        ];
-      };
-      const dupWarningFor = (sched: Record<string, string>, subject: string, excludeSlot: string, studentId: string): string | undefined => {
-        const dupSlot = findExistingSlot(sched, subject, excludeSlot);
-        if (dupSlot) return `이미 ${dupSlot}타임에 같은 과목을 수강 중입니다`;
-        if (completedBeforeOf(studentId).some(s => sameSubject(s, subject))) return "1학기에 이미 수강한 과목입니다.";
-        return undefined;
-      };
-
-      // 3단계 교체 — 2단계(Y타임 과목을 X타임으로)가 막혔을 때만 씁니다.
-      // X(변경전 자리) ← Z타임 과목, Y ← 변경후 과목, Z ← Y타임 과목. Z는 X·Y가 아닌 타임.
-      const findThreeStepSwaps = (sched: Record<string, string>, beforeSlot: string, afterSlot: string) => {
-        const subjY = sched[afterSlot];
-        if (!subjY || isLocked(subjY)) return [];
-        return gradeTimeSlots
-          .filter((z: string) =>
-            z !== beforeSlot && z !== afterSlot && !!sched[z] && !isLocked(sched[z]) &&
-            subjectExistsInSlot(subjY, z) && subjectExistsInSlot(sched[z], beforeSlot))
-          .map((z: string) => ({ zSlot: z, subjY, subjZ: sched[z] }));
-      };
-      const threeStepLogs = (
-        c: { beforeSubject: string; afterSubject: string; source?: 'applicant' | 'arbitrary' },
-        beforeSlot: string, afterSlot: string,
-        m: { zSlot: string; subjY: string; subjZ: string },
-        pinned: boolean,
-        warning?: string,
-      ): ChangeLogEntry[] => [
-        // 이 순서(옮겨지는 과목 먼저, 신청 과목 마지막)를 리로스쿨/명단 내보내기가 전제합니다.
-        { beforeStr: `${m.subjZ}(${m.zSlot})`, afterStr: `${m.subjZ}(${beforeSlot})`, status: 'success', source: c.source, pinned, chain: 3 },
-        { beforeStr: `${m.subjY}(${afterSlot})`, afterStr: `${m.subjY}(${m.zSlot})`, status: 'success', source: c.source, pinned, chain: 3 },
-        { beforeStr: `${c.beforeSubject}(${beforeSlot})`, afterStr: `${c.afterSubject}(${afterSlot})`, status: 'success', source: c.source, pinned, chain: 3, warning },
-      ];
-
-      if (!enableOptimization[grade]) {
-        // --- 기존 순차 매칭 알고리즘 (Original sequential greedy matching) ---
-        const studentSchedules: Record<string, Record<string, string>> = {};
-
-        // 고정(pinnedSlot)된 요청은 같은 학생의 다른 요청보다 항상 먼저 적용해서
-        // 이후 요청이 실수로 고정된 타임을 건드리지 않도록 한다.
-        const orderedChanges = [...changes].sort((a, b) => {
-          const aPinned = (a.pinnedSlot || a._targetSlot) ? 0 : 1;
-          const bPinned = (b.pinnedSlot || b._targetSlot) ? 0 : 1;
-          return aPinned - bPinned;
-        });
-
-        orderedChanges.forEach(c => {
-          if (!c.studentId || !c.beforeSubject || !c.afterSubject) return;
-
-          const targetStudent = studentsInGrade.find(s => s.id === c.studentId);
-          if (!targetStudent) {
-            if (!log[c.studentId]) log[c.studentId] = [];
-            log[c.studentId].push({ beforeStr: c.beforeSubject, afterStr: c.afterSubject, status: 'failed', reason: '학생을 찾을 수 없음', source: c.source });
-            return;
-          }
-
-          const lockedReq = lockedRequestSubject(c);
-          if (lockedReq) {
-            if (!log[c.studentId]) log[c.studentId] = [];
-            log[c.studentId].push({ beforeStr: c.beforeSubject, afterStr: c.afterSubject, status: 'failed', reason: `교체 불가 과목: '${lockedReq}'`, source: c.source });
-            return;
-          }
-
-          if (!studentSchedules[c.studentId]) {
-            studentSchedules[c.studentId] = { ...(gradeConfirmedSchedules[c.studentId] ?? targetStudent.timeSlotMap) };
-          }
-          const currentSchedule = studentSchedules[c.studentId];
-
-          let beforeSlot: string | null = null;
-          for (const [slot, subject] of Object.entries(currentSchedule)) {
-            if (sameSubject(subject as string, c.beforeSubject)) {
-              beforeSlot = slot;
-              break;
-            }
-          }
-          if (!beforeSlot) {
-            if (!log[c.studentId]) log[c.studentId] = [];
-            log[c.studentId].push({ beforeStr: c.beforeSubject, afterStr: c.afterSubject, status: 'failed', reason: `현재 수강중인 과목이 아님`, source: c.source });
-            return;
-          }
-
-          const pinnedSlot = c.pinnedSlot || c._targetSlot;
-          const dupWarning = dupWarningFor(currentSchedule, c.afterSubject, beforeSlot, c.studentId);
-
-          if ((!pinnedSlot || pinnedSlot === beforeSlot) && subjectExistsInSlot(c.afterSubject, beforeSlot)) {
-            if (!log[c.studentId]) log[c.studentId] = [];
-            log[c.studentId].push({
-              beforeStr: `${c.beforeSubject}(${beforeSlot})`,
-              afterStr: `${c.afterSubject}(${beforeSlot})`,
-              status: 'success',
-              source: c.source,
-              pinned: !!pinnedSlot,
-              warning: dupWarning
-            });
-            currentSchedule[beforeSlot] = c.afterSubject;
-            return;
-          }
-
-          let afterSlots = findSlotsWithSubject(c.afterSubject);
-          if (pinnedSlot) {
-            afterSlots = afterSlots.filter(s => s === pinnedSlot);
-          }
-          if (afterSlots.length === 0) {
-            if (!log[c.studentId]) log[c.studentId] = [];
-            log[c.studentId].push({
-              beforeStr: c.beforeSubject,
-              afterStr: c.afterSubject,
-              status: 'failed',
-              reason: pinnedSlot ? `고정한 ${pinnedSlot} 타임에 '${c.afterSubject}' 과목이 개설되지 않음` : `시간표에 개설되지 않은 과목`,
-              source: c.source,
-              pinned: !!pinnedSlot
-            });
-            return;
-          }
-
-          let swapSuccess = false;
-          let lastFailedReason = "";
-
-          for (const afterSlot of afterSlots) {
-            const studentSubjectInAfterSlot = currentSchedule[afterSlot] as string;
-            if (!studentSubjectInAfterSlot) {
-              lastFailedReason = `${afterSlot}타임 수강 과목 없음`;
-              continue;
-            }
-            if (isLocked(studentSubjectInAfterSlot)) {
-              lastFailedReason = `${afterSlot}타임에 교체 불가 과목('${studentSubjectInAfterSlot}')을 수강 중`;
-              continue;
-            }
-
-            if (subjectExistsInSlot(studentSubjectInAfterSlot, beforeSlot)) {
-              if (!log[c.studentId]) log[c.studentId] = [];
-              log[c.studentId].push({
-                beforeStr: `${studentSubjectInAfterSlot}(${afterSlot})`,
-                afterStr: `${studentSubjectInAfterSlot}(${beforeSlot})`,
-                status: 'success',
-                source: c.source,
-                pinned: !!pinnedSlot
-              });
-              log[c.studentId].push({
-                beforeStr: `${c.beforeSubject}(${beforeSlot})`,
-                afterStr: `${c.afterSubject}(${afterSlot})`,
-                status: 'success',
-                source: c.source,
-                pinned: !!pinnedSlot,
-                warning: dupWarning
-              });
-
-              currentSchedule[beforeSlot] = studentSubjectInAfterSlot;
-              currentSchedule[afterSlot] = c.afterSubject;
-
-              swapSuccess = true;
-              break;
-            } else {
-              lastFailedReason = `2단계 변경 불가: '${studentSubjectInAfterSlot}' 과목이 ${beforeSlot}타임에 개설되지 않음`;
-            }
-          }
-
-          if (!swapSuccess) {
-            for (const afterSlot of afterSlots) {
-              if (afterSlot === beforeSlot) continue;
-              const m = findThreeStepSwaps(currentSchedule, beforeSlot, afterSlot)[0];
-              if (!m) continue;
-              if (!log[c.studentId]) log[c.studentId] = [];
-              log[c.studentId].push(...threeStepLogs(c, beforeSlot, afterSlot, m, !!pinnedSlot, dupWarning));
-              currentSchedule[beforeSlot] = m.subjZ;
-              currentSchedule[afterSlot] = c.afterSubject;
-              currentSchedule[m.zSlot] = m.subjY;
-              swapSuccess = true;
-              break;
-            }
-          }
-
-          if (!swapSuccess) {
-            if (!log[c.studentId]) log[c.studentId] = [];
-            log[c.studentId].push({
-              beforeStr: c.beforeSubject,
-              afterStr: c.afterSubject,
-              status: 'failed',
-              reason: pinnedSlot
-                ? `고정한 ${pinnedSlot} 타임으로 변경 불가(2·3단계 교체 모두 불가): ${lastFailedReason}`
-                : (afterSlots.length > 1 ? `모든 가능한 타임(${afterSlots.join(', ')})에서 2·3단계 교체 모두 불가` : `2·3단계 교체 모두 불가 (${lastFailedReason})`),
-              source: c.source,
-              pinned: !!pinnedSlot
-            });
-          }
-        });
-
-        Object.entries(studentSchedules).forEach(([sid, sched]) => {
-          finalSchedules[grade][sid] = sched;
-        });
-      } else {
-        // --- 동적 밸런싱 최적화 알고리즘 (Dynamic Balancing Optimization) ---
-        const classSizes: Record<string, number> = {};
-
-        // 초기 모든 학생의 반별 인원수 계산 (확정된 학생은 확정된 최종 배정 기준)
-        studentsInGrade.forEach(student => {
-          const sched = gradeConfirmedSchedules[student.id] ?? student.timeSlotMap;
-          Object.entries(sched).forEach(([slot, subject]) => {
-             const key = `${slot}::${normalizeSubject(subject as string)}`;
-             classSizes[key] = (classSizes[key] || 0) + 1;
-          });
-        });
-
-        // 수강정정 신청자 목록 (고유값)
-        const studentsWithChanges = Array.from(new Set(changes.map(c => c.studentId)));
-
-        // 신청자별 현재 최적 스케줄 및 로그 관리
-        const optimizedSchedules: Record<string, Record<string, string>> = {};
-        const optimizedLogs: Record<string, any[]> = {};
-
-        // 1. 초기값: 모든 신청자의 시간표를 원본(또는 확정된 최종 배정)으로 설정
-        studentsWithChanges.forEach(id => {
-           const student = studentsInGrade.find(s => s.id === id);
-           if (student) optimizedSchedules[id] = { ...(gradeConfirmedSchedules[id] ?? student.timeSlotMap) };
-        });
-
-        let isOptimized = false;
-        let iterations = 0;
-
-        // Hill Climbing: 인원수 편차를 최소화하는 방향으로 반복 탐색
-        while (!isOptimized && iterations < 5) {
-          isOptimized = true;
-
-          studentsWithChanges.forEach(studentId => {
-            const student = studentsInGrade.find(s => s.id === studentId);
-            if (!student) return;
-
-            // 1. 현재 이 학생이 기여하고 있는 인원수를 뺀다 (시뮬레이션을 위해)
-            const currentSched = optimizedSchedules[studentId];
-            Object.entries(currentSched).forEach(([slot, subject]) => {
-               const key = `${slot}::${normalizeSubject(subject as string)}`;
-               if (classSizes[key] > 0) classSizes[key]--;
-            });
-
-            // 2. 이 학생의 원래(또는 확정된) 시간표에서부터 변경 신청을 순차적으로 적용하여 최적의 경로 찾기
-            const studentBaseSched = gradeConfirmedSchedules[studentId] ?? student.timeSlotMap;
-            let newSched = { ...studentBaseSched };
-            const studentLog: any[] = [];
-            // 고정(pinnedSlot)된 요청을 먼저 반영해서 항상 그 결과가 유지되도록 한다.
-            const studentChanges = changes.filter(c => c.studentId === studentId).sort((a, b) => {
-              const aPinned = (a.pinnedSlot || a._targetSlot) ? 0 : 1;
-              const bPinned = (b.pinnedSlot || b._targetSlot) ? 0 : 1;
-              return aPinned - bPinned;
-            });
-
-            let bestSequence: { sched: Record<string, string>, logs: any[], maxCost: number, successCount: number } | null = null;
-
-            const dfs = (changeIndex: number, currentSched: Record<string, string>, currentLogs: any[], currentMaxCost: number, successCount: number) => {
-              if (changeIndex >= studentChanges.length) {
-                if (!bestSequence ||
-                    successCount > bestSequence.successCount ||
-                    (successCount === bestSequence.successCount && currentMaxCost < bestSequence.maxCost)) {
-                  bestSequence = { sched: currentSched, logs: currentLogs, maxCost: currentMaxCost, successCount };
-                }
-                return;
-              }
-
-              const c = studentChanges[changeIndex];
-              const lockedReq = lockedRequestSubject(c);
-              if (lockedReq) {
-                dfs(changeIndex + 1, currentSched, [...currentLogs, { beforeStr: c.beforeSubject, afterStr: c.afterSubject, status: 'failed', reason: `교체 불가 과목: '${lockedReq}'`, source: c.source }], currentMaxCost, successCount);
-                return;
-              }
-              let beforeSlot: string | null = null;
-              for (const [slot, subject] of Object.entries(currentSched)) {
-                if (sameSubject(subject as string, c.beforeSubject)) {
-                  beforeSlot = slot;
-                  break;
-                }
-              }
-
-              if (!beforeSlot) {
-                dfs(changeIndex + 1, currentSched, [...currentLogs, { beforeStr: c.beforeSubject, afterStr: c.afterSubject, status: 'failed', reason: `현재 수강중인 과목이 아님`, source: c.source }], currentMaxCost, successCount);
-                return;
-              }
-
-              const pinnedSlot = c.pinnedSlot || c._targetSlot;
-              const dupWarning = dupWarningFor(currentSched, c.afterSubject, beforeSlot, c.studentId);
-
-              let afterSlots = findSlotsWithSubject(c.afterSubject);
-              if (pinnedSlot) {
-                afterSlots = afterSlots.filter(s => s === pinnedSlot);
-              }
-
-              if (afterSlots.length === 0) {
-                dfs(changeIndex + 1, currentSched, [...currentLogs, {
-                  beforeStr: c.beforeSubject,
-                  afterStr: c.afterSubject,
-                  status: 'failed',
-                  reason: pinnedSlot ? `고정한 ${pinnedSlot} 타임에 '${c.afterSubject}' 과목이 개설되지 않음` : `시간표에 개설되지 않은 과목`,
-                  source: c.source,
-                  pinned: !!pinnedSlot
-                }], currentMaxCost, successCount);
-                return;
-              }
-
-              let validChoiceFound = false;
-              let lastFailedReason = "";
-
-              for (const afterSlot of afterSlots) {
-                if (afterSlot === beforeSlot) {
-                   const costKey = `${beforeSlot}::${normalizeSubject(c.afterSubject)}`;
-                   const cost = classSizes[costKey] || 0;
-                   const nextSched = { ...currentSched };
-                   nextSched[beforeSlot] = c.afterSubject;
-                   const nextLogs = [...currentLogs];
-                   if (c.beforeSubject !== c.afterSubject) {
-                     nextLogs.push({ beforeStr: `${c.beforeSubject}(${beforeSlot})`, afterStr: `${c.afterSubject}(${beforeSlot})`, status: 'success', source: c.source, pinned: !!pinnedSlot, warning: dupWarning });
-                   }
-                   validChoiceFound = true;
-                   dfs(changeIndex + 1, nextSched, nextLogs, Math.max(currentMaxCost, cost), successCount + 1);
-                   continue;
-                }
-
-                const studentSubjectInAfterSlot = currentSched[afterSlot] as string;
-                if (!studentSubjectInAfterSlot) {
-                  lastFailedReason = `${afterSlot}타임 수강 과목 없음`;
-                  continue;
-                }
-                if (isLocked(studentSubjectInAfterSlot)) {
-                  lastFailedReason = `${afterSlot}타임에 교체 불가 과목('${studentSubjectInAfterSlot}')을 수강 중`;
-                  continue;
-                }
-
-                if (subjectExistsInSlot(studentSubjectInAfterSlot, beforeSlot)) {
-                   const cost1Key = `${afterSlot}::${normalizeSubject(c.afterSubject)}`;
-                   const cost2Key = `${beforeSlot}::${normalizeSubject(studentSubjectInAfterSlot)}`;
-                   const cost = Math.max(classSizes[cost1Key] || 0, classSizes[cost2Key] || 0);
-
-                   const nextSched = { ...currentSched };
-                   nextSched[beforeSlot] = studentSubjectInAfterSlot;
-                   nextSched[afterSlot] = c.afterSubject;
-
-                   const nextLogs = [...currentLogs];
-                   nextLogs.push({ beforeStr: `${studentSubjectInAfterSlot}(${afterSlot})`, afterStr: `${studentSubjectInAfterSlot}(${beforeSlot})`, status: 'success', source: c.source, pinned: !!pinnedSlot });
-                   nextLogs.push({ beforeStr: `${c.beforeSubject}(${beforeSlot})`, afterStr: `${c.afterSubject}(${afterSlot})`, status: 'success', source: c.source, pinned: !!pinnedSlot, warning: dupWarning });
-
-                   validChoiceFound = true;
-                   dfs(changeIndex + 1, nextSched, nextLogs, Math.max(currentMaxCost, cost), successCount + 1);
-                } else {
-                   lastFailedReason = `2단계 변경 불가: '${studentSubjectInAfterSlot}' 과목이 ${beforeSlot}타임에 개설되지 않음`;
-                }
-              }
-
-              if (!validChoiceFound) {
-                for (const afterSlot of afterSlots) {
-                  if (afterSlot === beforeSlot) continue;
-                  for (const m of findThreeStepSwaps(currentSched, beforeSlot, afterSlot)) {
-                    const cost = Math.max(
-                      classSizes[`${afterSlot}::${normalizeSubject(c.afterSubject)}`] || 0,
-                      classSizes[`${m.zSlot}::${normalizeSubject(m.subjY)}`] || 0,
-                      classSizes[`${beforeSlot}::${normalizeSubject(m.subjZ)}`] || 0,
-                    );
-                    const nextSched = { ...currentSched, [beforeSlot]: m.subjZ, [afterSlot]: c.afterSubject, [m.zSlot]: m.subjY };
-                    validChoiceFound = true;
-                    dfs(changeIndex + 1, nextSched, [...currentLogs, ...threeStepLogs(c, beforeSlot, afterSlot, m, !!pinnedSlot, dupWarning)], Math.max(currentMaxCost, cost), successCount + 1);
-                  }
-                }
-              }
-
-              if (!validChoiceFound) {
-                 dfs(changeIndex + 1, currentSched, [...currentLogs, {
-                   beforeStr: c.beforeSubject,
-                   afterStr: c.afterSubject,
-                   status: 'failed',
-                   reason: pinnedSlot
-                     ? `고정한 ${pinnedSlot} 타임으로 변경 불가(2·3단계 교체 모두 불가): ${lastFailedReason}`
-                     : (afterSlots.length > 1 ? `모든 가능한 타임(${afterSlots.join(', ')})에서 2·3단계 교체 모두 불가` : `2·3단계 교체 모두 불가 (${lastFailedReason})`),
-                   source: c.source,
-                   pinned: !!pinnedSlot
-                 }], currentMaxCost, successCount);
-              }
-            };
-
-            dfs(0, { ...studentBaseSched }, [], 0, 0);
-
-            const finalSeq: any = bestSequence;
-            if (finalSeq) {
-               newSched = finalSeq.sched;
-               studentLog.push(...finalSeq.logs);
-            }
-
-            // 3. 새로 계산된 이 학생의 시간표를 전체 인원수에 다시 더함
-            Object.entries(newSched).forEach(([slot, subject]) => {
-               const key = `${slot}::${normalizeSubject(subject as string)}`;
-               classSizes[key] = (classSizes[key] || 0) + 1;
-            });
-
-            // 4. 기존 최적 스케줄과 다른 변동사항이 있으면 아직 완벽히 수렴(최적화)된 게 아님
-            if (JSON.stringify(currentSched) !== JSON.stringify(newSched)) {
-               isOptimized = false;
-            }
-
-            optimizedSchedules[studentId] = newSched;
-            optimizedLogs[studentId] = studentLog;
-          });
-
-          iterations++;
-        }
-
-        // 반복이 끝나면 가장 최적화된 로그를 전체 log 객체에 병합
-        studentsWithChanges.forEach(studentId => {
-          if (!log[studentId]) log[studentId] = [];
-          if (optimizedLogs[studentId]) {
-            log[studentId].push(...optimizedLogs[studentId]);
-          }
-          if (optimizedSchedules[studentId]) {
-            finalSchedules[grade][studentId] = optimizedSchedules[studentId];
-          }
-        });
-      }
+    (['grade2', 'grade3'] as ChangeGradeKey[]).forEach(grade => {
+      const a = applicantResult[grade];
+      const applicantIds = new Set((electiveChanges[grade] || []).map(c => String(c.studentId)));
+      const arbitrary = (electiveChangesArbitrary[grade] || [])
+        .filter(c => !applicantIds.has(String(c.studentId)))
+        .map(c => ({ ...c, source: 'arbitrary' as const }));
+      const b = runChanges(runCtx, grade, arbitrary, false);
+      logByGrade[grade] = { ...a.log, ...b.log };
+      finalSchedules[grade] = { ...a.finalSchedules, ...b.finalSchedules };
     });
-
     return { log: logByGrade, finalSchedules };
-  }, [parsedSampleData, electiveChanges, electiveChangesArbitrary, timetableData, timeSlots, classCols, enableOptimization, confirmedBaseSchedules, grade2HistoryData, grade3Sem1HistoryData, lockedSubjects, roster, workYear]);
+  }, [applicantResult, runCtx, electiveChanges, electiveChangesArbitrary]);
 
   // 변경이 모두 반영된 뒤 학생별 수강과목(타임 순서 무관) — 1학기 결과를 2학기로 넘길 때 쓴다.
   // 신청이 있는 학생은 방금 계산한 최종 시간표, 확정된 학생은 확정본, 나머지는 처음 시간표 그대로.
@@ -814,6 +366,8 @@ export function useElectiveChanges(
           merged[sid] = [...(merged[sid] || []), ...entries];
         });
       });
+      // 타임만 옮긴 이동이 이어지면 한 줄로(지구과학 A→B, B→D → A→D) — 화면·확정 내역·엑셀 모두 이 기록을 쓴다
+      Object.keys(merged).forEach(sid => { merged[sid] = mergeMoves(merged[sid]); });
     });
     return out;
   }, [pendingResult, confirmedLog]);
@@ -903,4 +457,499 @@ export function useElectiveChanges(
     handleConfirm,
     handleUndoConfirm,
   };
+}
+
+type RunCtx = {
+  parsedSampleData: { grade2: StudentTimeData[]; grade3: StudentTimeData[] };
+  confirmedBaseSchedules: Record<ChangeGradeKey, Record<string, Record<string, string>>>;
+  timetableData: TimetableData;
+  timeSlots: GradeStringArrays;
+  classCols: GradeStringArrays;
+  lockedSubjects: Record<ChangeGradeKey, string[]>;
+  grade2HistoryData: Record<string, Record<string, string[]>>;
+  grade3Sem1HistoryData: Record<string, Record<string, string[]>>;
+  roster: RosterStudent[];
+  workYear: number;
+};
+type RunResult = { log: Record<string, ChangeLogEntry[]>; finalSchedules: Record<string, Record<string, string>> };
+
+// 신청 목록을 한 학년 시간표에 적용합니다. optimize면 신청자끼리 반 인원이 고르게 되는 경로를 찾고(동적 밸런싱),
+// 아니면 차례로 적용합니다. 신청자 결과(자동 분배가 이것을 고정한 채 인원을 맞춤)와 자동 분배 결과를
+// 따로 계산하려고 훅 밖으로 뺐습니다 — 계산 방법은 예전과 같습니다.
+type RunChange = ElectiveChange & { source: 'applicant' | 'arbitrary'; _targetSlot?: string };
+function runChanges(ctx: RunCtx, grade: ChangeGradeKey, changes: RunChange[], optimize: boolean): RunResult {
+  const { parsedSampleData, confirmedBaseSchedules, timetableData, timeSlots, classCols, lockedSubjects, grade2HistoryData, grade3Sem1HistoryData, roster, workYear } = ctx;
+  const log: Record<string, ChangeLogEntry[]> = {};
+  const finalSchedules: Record<string, Record<string, string>> = {};
+  const gradeConfirmedSchedules = confirmedBaseSchedules[grade] || {};
+  const studentsInGrade = parsedSampleData[grade] || [];
+  const gradeTimetable = timetableData[grade] || {};
+  const gradeTimeSlots = timeSlots[grade] || [];
+  const gradeCols = classCols[grade] || [];
+  // 교체 불가 과목: 변경 전·후 과목이 될 수 없고, 이 과목을 듣는 학생의 그 칸은 다른 교체로 밀려 옮겨지지도 않는다.
+  const gradeLocked = lockedSubjects[grade] || [];
+  const isLocked = (subject: string | undefined): boolean => !!subject && gradeLocked.some(l => sameSubject(l, subject));
+  const lockedRequestSubject = (c: { beforeSubject: string; afterSubject: string }): string | undefined =>
+    [c.beforeSubject, c.afterSubject].find(s => isLocked(s));
+
+  // Build a map: timeslot -> Set of subjects available in that timeslot
+  const subjectsInTimeSlot: Record<string, Set<string>> = {};
+  gradeTimeSlots.forEach((slot: string) => {
+    subjectsInTimeSlot[slot] = new Set<string>();
+    gradeCols.forEach((col: string) => {
+      const subj = gradeTimetable[slot]?.[col]?.subject?.trim();
+      if (subj) {
+        subjectsInTimeSlot[slot].add(subj);
+      }
+    });
+  });
+
+  const subjectExistsInSlot = (subject: string, slot: string): boolean => {
+    const subjects = subjectsInTimeSlot[slot];
+    if (!subjects) return false;
+    for (const s of subjects) if (sameSubject(s, subject)) return true;
+    return false;
+  };
+
+  const findSlotsWithSubject = (subject: string): string[] => {
+    const slots: string[] = [];
+    for (const slot of gradeTimeSlots) {
+      if (subjectExistsInSlot(subject, slot)) slots.push(slot);
+    }
+    return slots;
+  };
+
+  // 학생이 beforeSlot 이 아닌 다른 타임에 이미 신청한 afterSubject 를 듣고 있으면 그
+  // 타임을 돌려줍니다. 매칭 알고리즘은 "한 타임에 한 과목"만 보고 동작해서, 이미 다른
+  // 타임에 같은 과목을 듣는 학생이 그 과목으로 변경 신청해도 그냥 정상 처리해버립니다
+  // (그 학생이 같은 과목을 두 타임에 걸쳐 듣게 됨) — 이걸 잡아 경고로 보여주는 용도.
+  const findExistingSlot = (sched: Record<string, string>, subject: string, excludeSlot: string): string | null => {
+    for (const [slot, subj] of Object.entries(sched)) {
+      if (slot !== excludeSlot && subj && sameSubject(subj, subject)) return slot;
+    }
+    return null;
+  };
+  // "다년도 분석"(useStep6Data)과 같은 이전 학기 이수 기록 — 신청후 과목을 예전에 이미
+  // 들었으면(2학년: 1학기 기록, 3학년: 2학년 전체 + 3학년 1학기 기록) 잡아냅니다.
+  // 진급으로 학번이 바뀐 학생은 명단의 다른 학번으로도 찾는다.
+  const lookupHistory = (map: Record<string, string[]>, studentId: string): string[] =>
+    // 학번이 입학년도를 넘어 겹칠 수 있어, 이 학년 자리 학생들의 입학년도 명단으로만 다른 학번을 찾는다
+    lookupHistoryById(map, studentId, roster.filter((r) => r.cohort === workYear - CHANGE_OFFSETS[grade]));
+  const completedBeforeOf = (studentId: string): string[] => {
+    if (grade === "grade2") return lookupHistory(grade2HistoryData.grade2 || {}, studentId);
+    return [
+      ...lookupHistory(grade2HistoryData.grade3 || {}, studentId),
+      ...lookupHistory(grade3Sem1HistoryData.grade3 || {}, studentId),
+    ];
+  };
+  const dupWarningFor = (sched: Record<string, string>, subject: string, excludeSlot: string, studentId: string): string | undefined => {
+    const dupSlot = findExistingSlot(sched, subject, excludeSlot);
+    if (dupSlot) return `이미 ${dupSlot}타임에 같은 과목을 수강 중입니다`;
+    if (completedBeforeOf(studentId).some(s => sameSubject(s, subject))) return "1학기에 이미 수강한 과목입니다.";
+    return undefined;
+  };
+
+  // 3단계 교체 — 2단계(Y타임 과목을 X타임으로)가 막혔을 때만 씁니다.
+  // X(변경전 자리) ← Z타임 과목, Y ← 변경후 과목, Z ← Y타임 과목. Z는 X·Y가 아닌 타임.
+  const findThreeStepSwaps = (sched: Record<string, string>, beforeSlot: string, afterSlot: string) => {
+    const subjY = sched[afterSlot];
+    if (!subjY || isLocked(subjY)) return [];
+    return gradeTimeSlots
+      .filter((z: string) =>
+        z !== beforeSlot && z !== afterSlot && !!sched[z] && !isLocked(sched[z]) &&
+        subjectExistsInSlot(subjY, z) && subjectExistsInSlot(sched[z], beforeSlot))
+      .map((z: string) => ({ zSlot: z, subjY, subjZ: sched[z] }));
+  };
+  const threeStepLogs = (
+    c: { beforeSubject: string; afterSubject: string; source?: 'applicant' | 'arbitrary' },
+    beforeSlot: string, afterSlot: string,
+    m: { zSlot: string; subjY: string; subjZ: string },
+    pinned: boolean,
+    warning?: string,
+  ): ChangeLogEntry[] => [
+    // 이 순서(옮겨지는 과목 먼저, 신청 과목 마지막)를 리로스쿨/명단 내보내기가 전제합니다.
+    { beforeStr: `${m.subjZ}(${m.zSlot})`, afterStr: `${m.subjZ}(${beforeSlot})`, status: 'success', source: c.source, pinned, chain: 3 },
+    { beforeStr: `${m.subjY}(${afterSlot})`, afterStr: `${m.subjY}(${m.zSlot})`, status: 'success', source: c.source, pinned, chain: 3 },
+    { beforeStr: `${c.beforeSubject}(${beforeSlot})`, afterStr: `${c.afterSubject}(${afterSlot})`, status: 'success', source: c.source, pinned, chain: 3, warning },
+  ];
+
+  if (!optimize) {
+    // --- 기존 순차 매칭 알고리즘 (Original sequential greedy matching) ---
+    const studentSchedules: Record<string, Record<string, string>> = {};
+
+    // 고정(pinnedSlot)된 요청은 같은 학생의 다른 요청보다 항상 먼저 적용해서
+    // 이후 요청이 실수로 고정된 타임을 건드리지 않도록 한다.
+    const orderedChanges = [...changes].sort((a, b) => {
+      const aPinned = (a.pinnedSlot || a._targetSlot) ? 0 : 1;
+      const bPinned = (b.pinnedSlot || b._targetSlot) ? 0 : 1;
+      return aPinned - bPinned;
+    });
+
+    orderedChanges.forEach(c => {
+      if (!c.studentId || !c.beforeSubject || !c.afterSubject) return;
+
+      const targetStudent = studentsInGrade.find(s => s.id === c.studentId);
+      if (!targetStudent) {
+        if (!log[c.studentId]) log[c.studentId] = [];
+        log[c.studentId].push({ beforeStr: c.beforeSubject, afterStr: c.afterSubject, status: 'failed', reason: '학생을 찾을 수 없음', source: c.source });
+        return;
+      }
+
+      const lockedReq = lockedRequestSubject(c);
+      if (lockedReq) {
+        if (!log[c.studentId]) log[c.studentId] = [];
+        log[c.studentId].push({ beforeStr: c.beforeSubject, afterStr: c.afterSubject, status: 'failed', reason: `교체 불가 과목: '${lockedReq}'`, source: c.source });
+        return;
+      }
+
+      if (!studentSchedules[c.studentId]) {
+        studentSchedules[c.studentId] = { ...(gradeConfirmedSchedules[c.studentId] ?? targetStudent.timeSlotMap) };
+      }
+      const currentSchedule = studentSchedules[c.studentId];
+
+      let beforeSlot: string | null = null;
+      for (const [slot, subject] of Object.entries(currentSchedule)) {
+        if (sameSubject(subject as string, c.beforeSubject)) {
+          beforeSlot = slot;
+          break;
+        }
+      }
+      if (!beforeSlot) {
+        if (!log[c.studentId]) log[c.studentId] = [];
+        log[c.studentId].push({ beforeStr: c.beforeSubject, afterStr: c.afterSubject, status: 'failed', reason: `현재 수강중인 과목이 아님`, source: c.source });
+        return;
+      }
+
+      const pinnedSlot = c.pinnedSlot || c._targetSlot;
+      const dupWarning = dupWarningFor(currentSchedule, c.afterSubject, beforeSlot, c.studentId);
+
+      if ((!pinnedSlot || pinnedSlot === beforeSlot) && subjectExistsInSlot(c.afterSubject, beforeSlot)) {
+        if (!log[c.studentId]) log[c.studentId] = [];
+        log[c.studentId].push({
+          beforeStr: `${c.beforeSubject}(${beforeSlot})`,
+          afterStr: `${c.afterSubject}(${beforeSlot})`,
+          status: 'success',
+          source: c.source,
+          pinned: !!pinnedSlot,
+          warning: dupWarning
+        });
+        currentSchedule[beforeSlot] = c.afterSubject;
+        return;
+      }
+
+      let afterSlots = findSlotsWithSubject(c.afterSubject);
+      if (pinnedSlot) {
+        afterSlots = afterSlots.filter(s => s === pinnedSlot);
+      }
+      if (afterSlots.length === 0) {
+        if (!log[c.studentId]) log[c.studentId] = [];
+        log[c.studentId].push({
+          beforeStr: c.beforeSubject,
+          afterStr: c.afterSubject,
+          status: 'failed',
+          reason: pinnedSlot ? `고정한 ${pinnedSlot} 타임에 '${c.afterSubject}' 과목이 개설되지 않음` : `시간표에 개설되지 않은 과목`,
+          source: c.source,
+          pinned: !!pinnedSlot
+        });
+        return;
+      }
+
+      let swapSuccess = false;
+      let lastFailedReason = "";
+
+      for (const afterSlot of afterSlots) {
+        const studentSubjectInAfterSlot = currentSchedule[afterSlot] as string;
+        if (!studentSubjectInAfterSlot) {
+          lastFailedReason = `${afterSlot}타임 수강 과목 없음`;
+          continue;
+        }
+        if (isLocked(studentSubjectInAfterSlot)) {
+          lastFailedReason = `${afterSlot}타임에 교체 불가 과목('${studentSubjectInAfterSlot}')을 수강 중`;
+          continue;
+        }
+
+        if (subjectExistsInSlot(studentSubjectInAfterSlot, beforeSlot)) {
+          if (!log[c.studentId]) log[c.studentId] = [];
+          log[c.studentId].push({
+            beforeStr: `${studentSubjectInAfterSlot}(${afterSlot})`,
+            afterStr: `${studentSubjectInAfterSlot}(${beforeSlot})`,
+            status: 'success',
+            source: c.source,
+            pinned: !!pinnedSlot
+          });
+          log[c.studentId].push({
+            beforeStr: `${c.beforeSubject}(${beforeSlot})`,
+            afterStr: `${c.afterSubject}(${afterSlot})`,
+            status: 'success',
+            source: c.source,
+            pinned: !!pinnedSlot,
+            warning: dupWarning
+          });
+
+          currentSchedule[beforeSlot] = studentSubjectInAfterSlot;
+          currentSchedule[afterSlot] = c.afterSubject;
+
+          swapSuccess = true;
+          break;
+        } else {
+          lastFailedReason = `2단계 변경 불가: '${studentSubjectInAfterSlot}' 과목이 ${beforeSlot}타임에 개설되지 않음`;
+        }
+      }
+
+      if (!swapSuccess) {
+        for (const afterSlot of afterSlots) {
+          if (afterSlot === beforeSlot) continue;
+          const m = findThreeStepSwaps(currentSchedule, beforeSlot, afterSlot)[0];
+          if (!m) continue;
+          if (!log[c.studentId]) log[c.studentId] = [];
+          log[c.studentId].push(...threeStepLogs(c, beforeSlot, afterSlot, m, !!pinnedSlot, dupWarning));
+          currentSchedule[beforeSlot] = m.subjZ;
+          currentSchedule[afterSlot] = c.afterSubject;
+          currentSchedule[m.zSlot] = m.subjY;
+          swapSuccess = true;
+          break;
+        }
+      }
+
+      if (!swapSuccess) {
+        if (!log[c.studentId]) log[c.studentId] = [];
+        log[c.studentId].push({
+          beforeStr: c.beforeSubject,
+          afterStr: c.afterSubject,
+          status: 'failed',
+          reason: pinnedSlot
+            ? `고정한 ${pinnedSlot} 타임으로 변경 불가(2·3단계 교체 모두 불가): ${lastFailedReason}`
+            : (afterSlots.length > 1 ? `모든 가능한 타임(${afterSlots.join(', ')})에서 2·3단계 교체 모두 불가` : `2·3단계 교체 모두 불가 (${lastFailedReason})`),
+          source: c.source,
+          pinned: !!pinnedSlot
+        });
+      }
+    });
+
+    Object.entries(studentSchedules).forEach(([sid, sched]) => {
+      finalSchedules[sid] = sched;
+    });
+  } else {
+    // --- 동적 밸런싱 최적화 알고리즘 (Dynamic Balancing Optimization) ---
+    const classSizes: Record<string, number> = {};
+
+    // 초기 모든 학생의 반별 인원수 계산 (확정된 학생은 확정된 최종 배정 기준)
+    studentsInGrade.forEach(student => {
+      const sched = gradeConfirmedSchedules[student.id] ?? student.timeSlotMap;
+      Object.entries(sched).forEach(([slot, subject]) => {
+         const key = `${slot}::${normalizeSubject(subject as string)}`;
+         classSizes[key] = (classSizes[key] || 0) + 1;
+      });
+    });
+
+    // 수강정정 신청자 목록 (고유값)
+    const studentsWithChanges = Array.from(new Set(changes.map(c => c.studentId)));
+
+    // 신청자별 현재 최적 스케줄 및 로그 관리
+    const optimizedSchedules: Record<string, Record<string, string>> = {};
+    const optimizedLogs: Record<string, any[]> = {};
+
+    // 1. 초기값: 모든 신청자의 시간표를 원본(또는 확정된 최종 배정)으로 설정
+    studentsWithChanges.forEach(id => {
+       const student = studentsInGrade.find(s => s.id === id);
+       if (student) optimizedSchedules[id] = { ...(gradeConfirmedSchedules[id] ?? student.timeSlotMap) };
+    });
+
+    let isOptimized = false;
+    let iterations = 0;
+
+    // Hill Climbing: 인원수 편차를 최소화하는 방향으로 반복 탐색
+    while (!isOptimized && iterations < 5) {
+      isOptimized = true;
+
+      studentsWithChanges.forEach(studentId => {
+        const student = studentsInGrade.find(s => s.id === studentId);
+        if (!student) return;
+
+        // 1. 현재 이 학생이 기여하고 있는 인원수를 뺀다 (시뮬레이션을 위해)
+        const currentSched = optimizedSchedules[studentId];
+        Object.entries(currentSched).forEach(([slot, subject]) => {
+           const key = `${slot}::${normalizeSubject(subject as string)}`;
+           if (classSizes[key] > 0) classSizes[key]--;
+        });
+
+        // 2. 이 학생의 원래(또는 확정된) 시간표에서부터 변경 신청을 순차적으로 적용하여 최적의 경로 찾기
+        const studentBaseSched = gradeConfirmedSchedules[studentId] ?? student.timeSlotMap;
+        let newSched = { ...studentBaseSched };
+        const studentLog: any[] = [];
+        // 고정(pinnedSlot)된 요청을 먼저 반영해서 항상 그 결과가 유지되도록 한다.
+        const studentChanges = changes.filter(c => c.studentId === studentId).sort((a, b) => {
+          const aPinned = (a.pinnedSlot || a._targetSlot) ? 0 : 1;
+          const bPinned = (b.pinnedSlot || b._targetSlot) ? 0 : 1;
+          return aPinned - bPinned;
+        });
+
+        let bestSequence: { sched: Record<string, string>, logs: any[], maxCost: number, successCount: number } | null = null;
+
+        const dfs = (changeIndex: number, currentSched: Record<string, string>, currentLogs: any[], currentMaxCost: number, successCount: number) => {
+          if (changeIndex >= studentChanges.length) {
+            if (!bestSequence ||
+                successCount > bestSequence.successCount ||
+                (successCount === bestSequence.successCount && currentMaxCost < bestSequence.maxCost)) {
+              bestSequence = { sched: currentSched, logs: currentLogs, maxCost: currentMaxCost, successCount };
+            }
+            return;
+          }
+
+          const c = studentChanges[changeIndex];
+          const lockedReq = lockedRequestSubject(c);
+          if (lockedReq) {
+            dfs(changeIndex + 1, currentSched, [...currentLogs, { beforeStr: c.beforeSubject, afterStr: c.afterSubject, status: 'failed', reason: `교체 불가 과목: '${lockedReq}'`, source: c.source }], currentMaxCost, successCount);
+            return;
+          }
+          let beforeSlot: string | null = null;
+          for (const [slot, subject] of Object.entries(currentSched)) {
+            if (sameSubject(subject as string, c.beforeSubject)) {
+              beforeSlot = slot;
+              break;
+            }
+          }
+
+          if (!beforeSlot) {
+            dfs(changeIndex + 1, currentSched, [...currentLogs, { beforeStr: c.beforeSubject, afterStr: c.afterSubject, status: 'failed', reason: `현재 수강중인 과목이 아님`, source: c.source }], currentMaxCost, successCount);
+            return;
+          }
+
+          const pinnedSlot = c.pinnedSlot || c._targetSlot;
+          const dupWarning = dupWarningFor(currentSched, c.afterSubject, beforeSlot, c.studentId);
+
+          let afterSlots = findSlotsWithSubject(c.afterSubject);
+          if (pinnedSlot) {
+            afterSlots = afterSlots.filter(s => s === pinnedSlot);
+          }
+
+          if (afterSlots.length === 0) {
+            dfs(changeIndex + 1, currentSched, [...currentLogs, {
+              beforeStr: c.beforeSubject,
+              afterStr: c.afterSubject,
+              status: 'failed',
+              reason: pinnedSlot ? `고정한 ${pinnedSlot} 타임에 '${c.afterSubject}' 과목이 개설되지 않음` : `시간표에 개설되지 않은 과목`,
+              source: c.source,
+              pinned: !!pinnedSlot
+            }], currentMaxCost, successCount);
+            return;
+          }
+
+          let validChoiceFound = false;
+          let lastFailedReason = "";
+
+          for (const afterSlot of afterSlots) {
+            if (afterSlot === beforeSlot) {
+               const costKey = `${beforeSlot}::${normalizeSubject(c.afterSubject)}`;
+               const cost = classSizes[costKey] || 0;
+               const nextSched = { ...currentSched };
+               nextSched[beforeSlot] = c.afterSubject;
+               const nextLogs = [...currentLogs];
+               if (c.beforeSubject !== c.afterSubject) {
+                 nextLogs.push({ beforeStr: `${c.beforeSubject}(${beforeSlot})`, afterStr: `${c.afterSubject}(${beforeSlot})`, status: 'success', source: c.source, pinned: !!pinnedSlot, warning: dupWarning });
+               }
+               validChoiceFound = true;
+               dfs(changeIndex + 1, nextSched, nextLogs, Math.max(currentMaxCost, cost), successCount + 1);
+               continue;
+            }
+
+            const studentSubjectInAfterSlot = currentSched[afterSlot] as string;
+            if (!studentSubjectInAfterSlot) {
+              lastFailedReason = `${afterSlot}타임 수강 과목 없음`;
+              continue;
+            }
+            if (isLocked(studentSubjectInAfterSlot)) {
+              lastFailedReason = `${afterSlot}타임에 교체 불가 과목('${studentSubjectInAfterSlot}')을 수강 중`;
+              continue;
+            }
+
+            if (subjectExistsInSlot(studentSubjectInAfterSlot, beforeSlot)) {
+               const cost1Key = `${afterSlot}::${normalizeSubject(c.afterSubject)}`;
+               const cost2Key = `${beforeSlot}::${normalizeSubject(studentSubjectInAfterSlot)}`;
+               const cost = Math.max(classSizes[cost1Key] || 0, classSizes[cost2Key] || 0);
+
+               const nextSched = { ...currentSched };
+               nextSched[beforeSlot] = studentSubjectInAfterSlot;
+               nextSched[afterSlot] = c.afterSubject;
+
+               const nextLogs = [...currentLogs];
+               nextLogs.push({ beforeStr: `${studentSubjectInAfterSlot}(${afterSlot})`, afterStr: `${studentSubjectInAfterSlot}(${beforeSlot})`, status: 'success', source: c.source, pinned: !!pinnedSlot });
+               nextLogs.push({ beforeStr: `${c.beforeSubject}(${beforeSlot})`, afterStr: `${c.afterSubject}(${afterSlot})`, status: 'success', source: c.source, pinned: !!pinnedSlot, warning: dupWarning });
+
+               validChoiceFound = true;
+               dfs(changeIndex + 1, nextSched, nextLogs, Math.max(currentMaxCost, cost), successCount + 1);
+            } else {
+               lastFailedReason = `2단계 변경 불가: '${studentSubjectInAfterSlot}' 과목이 ${beforeSlot}타임에 개설되지 않음`;
+            }
+          }
+
+          if (!validChoiceFound) {
+            for (const afterSlot of afterSlots) {
+              if (afterSlot === beforeSlot) continue;
+              for (const m of findThreeStepSwaps(currentSched, beforeSlot, afterSlot)) {
+                const cost = Math.max(
+                  classSizes[`${afterSlot}::${normalizeSubject(c.afterSubject)}`] || 0,
+                  classSizes[`${m.zSlot}::${normalizeSubject(m.subjY)}`] || 0,
+                  classSizes[`${beforeSlot}::${normalizeSubject(m.subjZ)}`] || 0,
+                );
+                const nextSched = { ...currentSched, [beforeSlot]: m.subjZ, [afterSlot]: c.afterSubject, [m.zSlot]: m.subjY };
+                validChoiceFound = true;
+                dfs(changeIndex + 1, nextSched, [...currentLogs, ...threeStepLogs(c, beforeSlot, afterSlot, m, !!pinnedSlot, dupWarning)], Math.max(currentMaxCost, cost), successCount + 1);
+              }
+            }
+          }
+
+          if (!validChoiceFound) {
+             dfs(changeIndex + 1, currentSched, [...currentLogs, {
+               beforeStr: c.beforeSubject,
+               afterStr: c.afterSubject,
+               status: 'failed',
+               reason: pinnedSlot
+                 ? `고정한 ${pinnedSlot} 타임으로 변경 불가(2·3단계 교체 모두 불가): ${lastFailedReason}`
+                 : (afterSlots.length > 1 ? `모든 가능한 타임(${afterSlots.join(', ')})에서 2·3단계 교체 모두 불가` : `2·3단계 교체 모두 불가 (${lastFailedReason})`),
+               source: c.source,
+               pinned: !!pinnedSlot
+             }], currentMaxCost, successCount);
+          }
+        };
+
+        dfs(0, { ...studentBaseSched }, [], 0, 0);
+
+        const finalSeq: any = bestSequence;
+        if (finalSeq) {
+           newSched = finalSeq.sched;
+           studentLog.push(...finalSeq.logs);
+        }
+
+        // 3. 새로 계산된 이 학생의 시간표를 전체 인원수에 다시 더함
+        Object.entries(newSched).forEach(([slot, subject]) => {
+           const key = `${slot}::${normalizeSubject(subject as string)}`;
+           classSizes[key] = (classSizes[key] || 0) + 1;
+        });
+
+        // 4. 기존 최적 스케줄과 다른 변동사항이 있으면 아직 완벽히 수렴(최적화)된 게 아님
+        if (JSON.stringify(currentSched) !== JSON.stringify(newSched)) {
+           isOptimized = false;
+        }
+
+        optimizedSchedules[studentId] = newSched;
+        optimizedLogs[studentId] = studentLog;
+      });
+
+      iterations++;
+    }
+
+    // 반복이 끝나면 가장 최적화된 로그를 전체 log 객체에 병합
+    studentsWithChanges.forEach(studentId => {
+      if (!log[studentId]) log[studentId] = [];
+      if (optimizedLogs[studentId]) {
+        log[studentId].push(...optimizedLogs[studentId]);
+      }
+      if (optimizedSchedules[studentId]) {
+        finalSchedules[studentId] = optimizedSchedules[studentId];
+      }
+    });
+  }
+
+  return { log, finalSchedules };
 }
