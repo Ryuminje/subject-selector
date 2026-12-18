@@ -47,7 +47,7 @@ function SolveDialog({ loop, prog, onStop }: { loop: Loop; prog: SolveProgress |
         </div>
         <p className="text-sm text-stone-600 mt-1 mb-4">이번 시도 {pct}%{prog && <> · 이번 시도에서 가장 좋은 배치의 위반 {prog.bestHard}건(계산기 기준)</>}</p>
         <div className={`rounded-xl border px-4 py-3 mb-2 ${loop.best ? (loop.best.hard ? "bg-rose-50 border-rose-200" : "bg-emerald-50 border-emerald-200") : "bg-stone-50 border-stone-200"}`}>
-          <p className="text-xs text-stone-500 mb-1">지금까지 가장 좋은 결과{loop.best && ` (${loop.best.attempt}회째, 검사기 기준)`}</p>
+          <p className="text-xs text-stone-500 mb-1">지금까지 가장 좋은 결과{loop.best && ` (${loop.best.attempt ? `${loop.best.attempt}회째` : "기존 결과"}, 검사기 기준)`}</p>
           {loop.best ? (
             <p className="text-stone-800">
               반드시 지킬 것 위반 <b className={loop.best.hard ? "text-rose-700 text-xl" : "text-emerald-700 text-xl"}>{loop.best.hard}</b>건 · 원칙 어긋남 <b className="text-amber-700 text-xl">{loop.best.soft}</b>건
@@ -112,7 +112,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
       setTimeout(() => done(solve(input)), 30);
     }
   };
-  const scoreText = (b: Score & { attempt: number }) => `${b.attempt}회째: 반드시 지킬 것 위반 ${b.hard}건 · 원칙 어긋남 ${b.soft}건`;
+  const scoreText = (b: Score & { attempt: number }) => `${b.attempt ? `${b.attempt}회째` : "기존 결과"}: 반드시 지킬 것 위반 ${b.hard}건 · 원칙 어긋남 ${b.soft}건`;
   const finish = (msg: string) => {
     loopRef.current = null;
     setLoop(null);
@@ -121,14 +121,15 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
   };
   // 꼼꼼히 계산을 출발점을 바꿔 가며 되풀이. 끝날 때마다 검사기로 세어 더 나으면(위반 적은 것 → 원칙 어긋남 적은 것) 바로 저장하므로
   // 중지하면 끝난 시도 중 가장 좋은 결과가 남음. 위반·어긋남 0이거나 MAX_TRIES번을 다 하면 멈춤.
+  // 기존 결과(입력이 그대로일 때만)가 처음 기준 — 그보다 나은 시도가 없으면 기존 결과·손으로 바꾼 기록이 그대로 남음
   const run = () => {
-    if (res?.edits?.length && !window.confirm(`손으로 바꾼 ${res.edits.length}건이 사라집니다. 다시 계산할까요?`)) return;
+    const keep = res && checked && res.sig === sig ? { hard: checked.hard.length, soft: Object.values(checked.soft).reduce((a, x) => a + x.length, 0), attempt: 0 } : null;
+    if (res?.edits?.length && !window.confirm(`${keep ? "더 나은 결과가 나오면 " : ""}손으로 바꾼 ${res.edits.length}건이 사라집니다. 다시 계산할까요?`)) return;
     setPicked(null);
-    setUndo((u) => u.filter((x) => x.sem !== sem));
     setNote("");
     const base = { units: semUnits, st: state, classes, iterations: ITER };
     const start = res?.seed ?? 0; // 다시 누르면 다른 출발점
-    const L: Loop = { attempt: 0, best: null, lastMs: 0, stopped: false };
+    const L: Loop = { attempt: 0, best: keep, lastMs: 0, stopped: false };
     loopRef.current = L;
     const next = () => {
       L.attempt++;
@@ -142,10 +143,12 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
         L.lastMs = out.ms;
         if (!L.best || sc.hard < L.best.hard || (sc.hard === L.best.hard && sc.soft < L.best.soft)) {
           L.best = { ...sc, attempt: L.attempt };
+          setUndo((u) => u.filter((x) => x.sem !== sem));
           save(out, seed);
         }
-        if (!L.best.hard && !L.best.soft) finish(`${L.attempt}번 시도 — 위반·원칙 어긋남이 모두 0건이라 멈췄습니다.`);
-        else if (L.attempt >= MAX_TRIES) finish(`${L.attempt}번 시도를 모두 마쳤습니다. 가장 좋은 결과(${scoreText(L.best)})를 썼습니다.`);
+        const kept = !L.best.attempt;
+        if (!L.best.hard && !L.best.soft) finish(kept ? `기존 결과가 이미 위반·원칙 어긋남 0건이라 그대로 둡니다.` : `${L.attempt}번 시도 — 위반·원칙 어긋남이 모두 0건이라 멈췄습니다.`);
+        else if (L.attempt >= MAX_TRIES) finish(kept ? `${L.attempt}번 시도했지만 더 나은 결과가 없어 그대로 둡니다(${scoreText(L.best)}).` : `${L.attempt}번 시도를 모두 마쳤습니다. 가장 좋은 결과(${scoreText(L.best)})를 썼습니다.`);
         else next();
       });
     };
@@ -158,7 +161,9 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     if (!L) return;
     L.stopped = true;
     finish(
-      L.best
+      L.best && !L.best.attempt
+        ? `중지 — 끝난 시도 ${L.attempt - 1}번 중 더 나은 것이 없어 그대로 둡니다(${scoreText(L.best)}).`
+        : L.best
         ? `중지 — 끝난 시도 ${L.attempt - 1}번 중 가장 좋은 결과(${scoreText(L.best)})를 썼습니다. 돌던 ${L.attempt}회째 시도는 버렸습니다.`
         : `중지 — 끝난 시도가 없어 ${res ? "이전 결과를 그대로 둡니다" : "결과가 없습니다"}.`,
     );
