@@ -1,7 +1,8 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import React, { useState } from "react";
-import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 import { buildCompareWorkbook, COMPARE_METRICS, deltaOf, type CompareColumn } from "../lib/compareXlsx";
 import { Download, RefreshCw } from "lucide-react";
 import { avgOf, categoryNames, diffCategory, findCategory, type AvgMetric, type SimBaseline, type SimCategory, type SimPlan } from "../lib/hoursSim";
@@ -62,7 +63,7 @@ export function HoursCompareView({
     return next;
   };
 
-  const exportXlsx = () => XLSX.writeFile(buildCompareWorkbook(baseline, columns, names), "교과별_평균시수_안비교.xlsx");
+  const exportXlsx = () => saveWorkbook(buildCompareWorkbook(baseline, columns, names), "교과별_평균시수_안비교.xlsx");
 
   return (
     <div className="space-y-4">
@@ -77,13 +78,15 @@ export function HoursCompareView({
             {m.label}
           </button>
         ))}
-        <button
-          onClick={exportXlsx}
-          disabled={columns.length === 0}
-          className="ml-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-medium rounded-xl shadow-lg shadow-emerald-500/25 flex items-center gap-2"
-        >
-          <Download className="w-4 h-4" /> 비교표 엑셀 다운로드
-        </button>
+        <DownloadPreview run={exportXlsx}>
+          <button
+            onClick={exportXlsx}
+            disabled={columns.length === 0}
+            className="ml-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-medium rounded-xl shadow-lg shadow-emerald-500/25 flex items-center gap-2"
+          >
+            <Download className="w-4 h-4" /> 비교표 엑셀 다운로드
+          </button>
+        </DownloadPreview>
       </div>
 
       <div className="bg-white/80 border border-stone-200 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-2">

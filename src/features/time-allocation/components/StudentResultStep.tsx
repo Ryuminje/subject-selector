@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { useMemo, useState } from "react";
 import { ClipboardCopy, Download, Users } from "lucide-react";
 import type { TimeAllocationApi } from "../hooks/useTimeAllocation";
@@ -98,26 +99,28 @@ export function StudentResultStep({ api, fileLabel, getMainFileData }: Props) {
     return `${cohortLabels(workYear)[api.activeGrade]}(${gradeNo}학년) ${what} (${stamp})`;
   };
 
+  const saveXlsx = () => exportStudentTimesXlsx(rowsCtx, assign, downloadName("타임배정결과"), sectionLabels, shownIds);
   const exportXlsx = () => {
-    exportStudentTimesXlsx(rowsCtx, assign, downloadName("타임배정결과"), sectionLabels, shownIds);
+    saveXlsx();
     setMsg("엑셀 파일을 내려받았습니다.");
   };
 
-  const exportRiro = () => {
+  const NO_MAIN_FILE = "본조사 탭에 업로드된 원본 엑셀이 없습니다. 본조사 탭에서 파일을 먼저 올리세요.";
+  // 분반이 겹친 B1·B2 도 모두 "B" 로 적는다(sectionLabels 를 넘기지 않으면 타임 문자만 나온다).
+  // 변경 탭으로 보내는 쪽(sendToChange)은 변경 탭이 B1·B2 를 구분해 읽으므로 분반 표기를 그대로 둔다.
+  const saveRiro = () => {
     const data = getMainFileData?.();
-    if (!data) {
-      setMsg("본조사 탭에 업로드된 원본 엑셀이 없습니다. 본조사 탭에서 파일을 먼저 올리세요.");
+    if (!data) throw new Error(NO_MAIN_FILE);
+    return exportRiroschoolXlsx(data, rowsCtx, assign, downloadName("이동시간표 편성용 파일"), undefined, { displayIds: shownIds });
+  };
+
+  const exportRiro = () => {
+    if (!getMainFileData?.()) {
+      setMsg(NO_MAIN_FILE);
       return;
     }
     try {
-      // 분반이 겹친 B1·B2 도 모두 "B" 로 적는다(sectionLabels 를 넘기지 않으면 타임 문자만 나온다).
-      // 변경 탭으로 보내는 쪽(sendToChange)은 변경 탭이 B1·B2 를 구분해 읽으므로 분반 표기를 그대로 둔다.
-      const r = exportRiroschoolXlsx(
-        data, rowsCtx, assign,
-        downloadName("이동시간표 편성용 파일"),
-        undefined,
-        { displayIds: shownIds },
-      );
+      const r = saveRiro();
       setMsg(
         `리로스쿨용 엑셀을 내려받았습니다 (학생 ${r.rows}명 · ${r.filled}칸 채움` +
           (r.unassigned ? ` · 미배정 ${r.unassigned}칸은 원본 값 유지)` : ")"),
@@ -192,21 +195,24 @@ export function StudentResultStep({ api, fileLabel, getMainFileData }: Props) {
             ))}
           </select>
         </label>
-        <button
-          onClick={exportXlsx}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-xl"
-        >
-          <Download className="w-4 h-4" /> 타임배정결과 엑셀
-        </button>
+        <DownloadPreview run={saveXlsx}>
+          <button
+            onClick={exportXlsx}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-xl"
+          >
+            <Download className="w-4 h-4" /> 타임배정결과 엑셀
+          </button>
+        </DownloadPreview>
         {/* 같은 내용을 파일로 받거나 복사해서 붙여넣는 두 방법이라 한 상자로 묶습니다 */}
         <div className="inline-flex items-center gap-2 p-1 rounded-2xl border border-sky-300 bg-sky-50">
-          <button
-            onClick={exportRiro}
-            title="본조사 원본 파일의 선택 표시(1)를 배정된 타임 문자로 바꿔 내려받습니다."
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold rounded-xl"
-          >
-            <Download className="w-4 h-4" /> 리로스쿨(이동시간표 편성용) 엑셀
-          </button>
+          <DownloadPreview run={saveRiro} desc="본조사 원본 파일의 선택 표시(1)를 배정된 타임 문자로 바꿔 내려받습니다.">
+            <button
+              onClick={exportRiro}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold rounded-xl"
+            >
+              <Download className="w-4 h-4" /> 리로스쿨(이동시간표 편성용) 엑셀
+            </button>
+          </DownloadPreview>
           <button
             onClick={copyTsv}
             title="위 엑셀 파일과 같은 내용을 복사합니다. 엑셀의 A1 칸에 붙여넣으세요."

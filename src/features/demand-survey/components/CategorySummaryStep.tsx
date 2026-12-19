@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { FileText, Download } from "lucide-react";
 import type { CategorySummaryRow } from "../hooks/useDemandClassSummary";
 import type { GradeKey } from "../../../types";
@@ -58,14 +59,16 @@ export function CategorySummaryStep({
             <FileText className="w-6 h-6 text-amber-500" />
             교과(군)별 시수 정리
           </h2>
-          <button
-            onClick={handleExportCategorySummary}
-            disabled={categorySummaryData.length === 0}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2"
-          >
-            <Download className="w-4 h-4" />
-            엑셀 다운로드
-          </button>
+          <DownloadPreview run={handleExportCategorySummary}>
+            <button
+              onClick={handleExportCategorySummary}
+              disabled={categorySummaryData.length === 0}
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              엑셀 다운로드
+            </button>
+          </DownloadPreview>
         </div>
         <div className="flex gap-4 bg-white p-3 rounded-xl border border-stone-200 shadow-sm">
           {/* 현 1·2학년 자리는 기초자료 학생 명단에서 자동으로 세고, 예비 1학년(1학년)만 직접 입력합니다 */}

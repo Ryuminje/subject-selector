@@ -2,6 +2,7 @@
 
 // 요일·교시 배치 탭의 단계 화면 ①~⑥. 상태는 전부 useWeeklyTimetable(api) 하나에서 옵니다.
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
@@ -749,9 +750,13 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
   };
 
   const assigned = units.filter((u) => state.assign[u.key]?.trim()).length;
-  const downloadApin = () => {
+  const saveApin = () => {
     const r = apinRows(units, state.assign, sem, api.classes);
     exportApin(r, `${workYear}학년도 ${sem}학기 압핀 시수표.xlsx`);
+    return r;
+  };
+  const downloadApin = () => {
+    const r = saveApin();
     setMsg({
       ok: `${sem}학기 압핀 시수표를 내려받았습니다(${r.aoa.length - 3}줄).`,
       errs: [
@@ -766,12 +771,16 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
         <GradePicker grade={grade} onGrade={setGrade} all />
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-stone-600">배정 {assigned}/{units.length}</span>
-          <button onClick={() => exportTemplate(units, state, teachers, `${workYear}학년도 교사 배정 양식.xlsx`, api.classes)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
-            <Download className="w-4 h-4" /> 엑셀 양식 내려받기
-          </button>
-          <button onClick={downloadApin} title="고른 학기의 교사 배정을 압핀에 올리는 교사별 시수표 모양으로 내려받습니다" className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
-            <Download className="w-4 h-4" /> 압핀 시수표 내려받기
-          </button>
+          <DownloadPreview run={() => exportTemplate(units, state, teachers, `${workYear}학년도 교사 배정 양식.xlsx`, api.classes)}>
+            <button onClick={() => exportTemplate(units, state, teachers, `${workYear}학년도 교사 배정 양식.xlsx`, api.classes)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
+              <Download className="w-4 h-4" /> 엑셀 양식 내려받기
+            </button>
+          </DownloadPreview>
+          <DownloadPreview run={saveApin} desc="고른 학기의 교사 배정을 압핀에 올리는 교사별 시수표 모양으로 내려받습니다">
+            <button onClick={downloadApin} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
+              <Download className="w-4 h-4" /> 압핀 시수표 내려받기
+            </button>
+          </DownloadPreview>
           <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-amber-600 hover:bg-amber-500 text-white">
             <Upload className="w-4 h-4" /> 엑셀 올리기
           </button>

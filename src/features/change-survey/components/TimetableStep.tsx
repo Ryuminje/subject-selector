@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import React from "react";
 import { Settings, Download, Plus, Trash2, Eraser, ArrowLeftRight } from "lucide-react";
 import { SubjectCombobox } from "./SubjectCombobox";
@@ -112,12 +113,14 @@ export function TimetableStep({
             )}
           </div>
           <div className="flex gap-2">
-            <button
-              onClick={handleExportTimetable}
-              className="flex items-center gap-1 px-3 py-1.5 bg-emerald-500/20 text-emerald-700 hover:bg-emerald-500/30 rounded-lg font-medium text-sm transition-colors border border-emerald-500/30"
-            >
-              <Download className="w-4 h-4" /> 타임별 시간표 엑셀
-            </button>
+            <DownloadPreview run={handleExportTimetable}>
+              <button
+                onClick={handleExportTimetable}
+                className="flex items-center gap-1 px-3 py-1.5 bg-emerald-500/20 text-emerald-700 hover:bg-emerald-500/30 rounded-lg font-medium text-sm transition-colors border border-emerald-500/30"
+              >
+                <Download className="w-4 h-4" /> 타임별 시간표 엑셀
+              </button>
+            </DownloadPreview>
             <button
               onClick={() => confirmClear(`${gradeLabel} 시간표 전체 내용을 지울까요?`)}
               className="flex items-center gap-1 px-3 py-1.5 bg-white text-stone-700 hover:bg-stone-200 rounded-lg font-medium text-sm transition-colors border border-stone-300"

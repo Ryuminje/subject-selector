@@ -3,9 +3,10 @@
 // ⑦ 배치 — 계산기(lib/solver.ts)를 Web Worker로 돌리고, 결과를 독립 검사기(lib/verify.ts)로 다시 세어 보여 줍니다.
 // 결과는 state.result[학기]에 저장되어 작업 내역 파일에 같이 들어갑니다. 표의 수업을 누르면 손으로 옮길 후보(lib/manual.ts)가 나옵니다.
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, Play, Square, Undo2, X } from "lucide-react";
-import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
 import { PRINCIPLES, fixedOf, specLabel, specOf, type Grade, type NoteChoice, type Placement, type Sem } from "../types";
 import { inputSig, solve, type SolveInput, type SolveOutput, type SolveProgress } from "../lib/solver";
@@ -182,9 +183,9 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     ].filter(Boolean);
     if (warn.length && !window.confirm([...warn, "그래도 내려받을까요?"].join("\n"))) return;
     const names = fileNames(workYear, sem);
-    if (kind === "timetable") XLSX.writeFile(timetableWorkbook(exp, state.frame), names.timetable);
-    else if (kind === "twoRow") XLSX.writeFile(twoRowWorkbook(exp, state.frame, `${workYear}학년도 ${sem}학기 전체 교사 시간표`, `${workYear} 학년도 ${sem}학기`, schoolName), names.twoRow);
-    else XLSX.writeFile(sheet1Workbook(exp, state.frame, `${workYear}학년도 ${sem}학기 시간표 — 시간표 작성 탭에서 만듦`), names.sheet1);
+    if (kind === "timetable") saveWorkbook(timetableWorkbook(exp, state.frame), names.timetable);
+    else if (kind === "twoRow") saveWorkbook(twoRowWorkbook(exp, state.frame, `${workYear}학년도 ${sem}학기 전체 교사 시간표`, `${workYear} 학년도 ${sem}학기`, schoolName), names.twoRow);
+    else saveWorkbook(sheet1Workbook(exp, state.frame, `${workYear}학년도 ${sem}학기 시간표 — 시간표 작성 탭에서 만듦`), names.sheet1);
   };
   const setAbbr = (name: string, v: string) =>
     update((s) => {
@@ -395,15 +396,21 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
             </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 mt-4 pt-4 border-t border-stone-200">
-              <button onClick={() => download("timetable")} className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-xl shadow">
-                <Download className="w-4 h-4" />시간표 엑셀(반·교사·교실)
-              </button>
-              <button onClick={() => download("sheet1")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
-                <Download className="w-4 h-4" />교체 도우미용 시트1
-              </button>
-              <button onClick={() => download("twoRow")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
-                <Download className="w-4 h-4" />전체 교사 시간표(두 줄)
-              </button>
+              <DownloadPreview run={() => download("timetable")}>
+                <button onClick={() => download("timetable")} className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-xl shadow">
+                  <Download className="w-4 h-4" />시간표 엑셀(반·교사·교실)
+                </button>
+              </DownloadPreview>
+              <DownloadPreview run={() => download("sheet1")}>
+                <button onClick={() => download("sheet1")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
+                  <Download className="w-4 h-4" />교체 도우미용 시트1
+                </button>
+              </DownloadPreview>
+              <DownloadPreview run={() => download("twoRow")}>
+                <button onClick={() => download("twoRow")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
+                  <Download className="w-4 h-4" />전체 교사 시간표(두 줄)
+                </button>
+              </DownloadPreview>
               <span className="text-xs text-stone-500">시트1은 내려받기만 합니다. 교체 도우미 관리자 화면의 &lsquo;시간표 업로드&rsquo;로 직접 올리세요.</span>
             </div>
             {exp && (

@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { Download, File as FileIcon } from "lucide-react";
 import type { ChangeGradeKey } from "../types";
 import type { IdMode } from "../lib/rosterView";
@@ -45,30 +46,34 @@ export function RiroschoolStep({
           </p>
 
           <div className="flex gap-4 mt-8 pt-4">
-            <button
-              onClick={() => handleDownloadRiroschool('grade2')}
-              disabled={!sampleRawData['grade2']}
-              className={`flex items-center gap-2 px-6 py-3 rounded-xl font-bold transition-all shadow-lg ${
-                sampleRawData['grade2']
-                  ? 'bg-amber-600 hover:bg-amber-500 text-white shadow-amber-500/20 hover:scale-105'
-                  : 'bg-stone-100 text-stone-900 cursor-not-allowed border border-stone-300'
-              }`}
-            >
-              <Download className="w-5 h-5" />
-              2학년 리로스쿨 엑셀 다운로드
-            </button>
-            <button
-              onClick={() => handleDownloadRiroschool('grade3')}
-              disabled={!sampleRawData['grade3']}
-              className={`flex items-center gap-2 px-6 py-3 rounded-xl font-bold transition-all shadow-lg ${
-                sampleRawData['grade3']
-                  ? 'bg-amber-600 hover:bg-amber-500 text-white shadow-amber-500/20 hover:scale-105'
-                  : 'bg-stone-100 text-stone-900 cursor-not-allowed border border-stone-300'
-              }`}
-            >
-              <Download className="w-5 h-5" />
-              3학년 리로스쿨 엑셀 다운로드
-            </button>
+            <DownloadPreview run={() => handleDownloadRiroschool('grade2')}>
+              <button
+                onClick={() => handleDownloadRiroschool('grade2')}
+                disabled={!sampleRawData['grade2']}
+                className={`flex items-center gap-2 px-6 py-3 rounded-xl font-bold transition-all shadow-lg ${
+                  sampleRawData['grade2']
+                    ? 'bg-amber-600 hover:bg-amber-500 text-white shadow-amber-500/20 hover:scale-105'
+                    : 'bg-stone-100 text-stone-900 cursor-not-allowed border border-stone-300'
+                }`}
+              >
+                <Download className="w-5 h-5" />
+                2학년 리로스쿨 엑셀 다운로드
+              </button>
+            </DownloadPreview>
+            <DownloadPreview run={() => handleDownloadRiroschool('grade3')}>
+              <button
+                onClick={() => handleDownloadRiroschool('grade3')}
+                disabled={!sampleRawData['grade3']}
+                className={`flex items-center gap-2 px-6 py-3 rounded-xl font-bold transition-all shadow-lg ${
+                  sampleRawData['grade3']
+                    ? 'bg-amber-600 hover:bg-amber-500 text-white shadow-amber-500/20 hover:scale-105'
+                    : 'bg-stone-100 text-stone-900 cursor-not-allowed border border-stone-300'
+                }`}
+              >
+                <Download className="w-5 h-5" />
+                3학년 리로스쿨 엑셀 다운로드
+              </button>
+            </DownloadPreview>
           </div>
 
           {(!sampleRawData['grade2'] && !sampleRawData['grade3']) && (

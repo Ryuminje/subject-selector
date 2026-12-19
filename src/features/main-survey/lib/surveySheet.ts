@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 
 /** 본조사 설문 엑셀에서 과목 매트릭스가 시작하는 열(0-based). H열부터. */
 const SUBJECT_MATRIX_START_COL = 7;
@@ -207,7 +208,7 @@ export function buildEditedSurveyWorkbook(dataUrl: string, rawRows: Record<strin
 export function downloadEditedSurveyWorkbook(dataUrl: string, rawRows: Record<string, unknown>[], fileName: string, opts: EditedSurveyOptions = {}): string | null {
   const wb = buildEditedSurveyWorkbook(dataUrl, rawRows, opts);
   if (typeof wb === "string") return wb;
-  XLSX.writeFile(wb, fileName.replace(/\.(xlsx|xls|csv)$/i, "") + "_수정본.xlsx");
+  saveWorkbook(wb, fileName.replace(/\.(xlsx|xls|csv)$/i, "") + "_수정본.xlsx");
   return null;
 }
 

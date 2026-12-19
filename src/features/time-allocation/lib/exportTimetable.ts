@@ -2,6 +2,7 @@
 // (행 = 타임, 열 = 2-1, 2-2 …, 칸마다 과목명 줄 + 교사명 줄). 교사 이름은 이 탭이 모르므로 빈 줄로 둡니다.
 
 import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 import type { RoomPin, RosterSubject, SemesterBandInfo } from "../types";
 import { bandList, bandName } from "./bands";
 
@@ -442,6 +443,6 @@ export function exportTimetableXlsx(
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "타임별 시간표");
   XLSX.utils.book_append_sheet(wb, ws2, "과목별 타임");
-  XLSX.writeFile(wb, fileName.endsWith(".xlsx") ? fileName : `${fileName}.xlsx`);
+  saveWorkbook(wb, fileName.endsWith(".xlsx") ? fileName : `${fileName}.xlsx`);
   return { times: times.length, cols, moved, released };
 }

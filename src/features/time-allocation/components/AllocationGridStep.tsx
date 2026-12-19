@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { CheckCircle2, Download, RotateCcw, Sparkles, Wand2, XCircle } from "lucide-react";
 import { buildTimetableEntries, exportTimetableXlsx } from "../lib/exportTimetable";
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import type { TimeAllocationApi } from "../hooks/useTimeAllocation";
 import { CommonSubjectEditor } from "./CommonSubjectEditor";
 import { classesAt, commonCells } from "../lib/gridModel";
@@ -48,6 +49,14 @@ export function AllocationGridStep({ api, fileLabel = "" }: Props) {
   const pins = state.roomPins ?? {};
   const pinnedEntries = ttEntries.filter((e) => pins[e.key]);
   const unpinnedEntries = ttEntries.filter((e) => !pins[e.key]);
+  // 열 번호의 학년은 "내년 학년"(현재 1학년 → 2-1, 2-2 …). 지금 보고 있는 학기 탭의 배치만 담는다.
+  const exportTimetable = () =>
+    exportTimetableXlsx(
+      tctx,
+      state.placement,
+      `${fileLabel}_타임별시간표${ttSemester ? `_${ttSemester}` : ""}`,
+      { gradeNo: { pre1: 1, grade1: 2, grade2: 3 }[api.activeGrade] ?? 1, includeBands: true, semester: ttSemester, pins },
+    );
 
   const studentsOf = (keys: string[]) =>
     roster.students.filter((st) => keys.includes(classKey(st.id))).length;
@@ -244,27 +253,24 @@ export function AllocationGridStep({ api, fileLabel = "" }: Props) {
         >
           <RotateCcw className="w-4 h-4" /> 초기화
         </button>
-        <button
-          onClick={() => {
-            // 열 번호의 학년은 "내년 학년"(현재 1학년 → 2-1, 2-2 …). 지금 보고 있는 학기 탭의 배치만 담는다.
-            const gradeNo = { pre1: 1, grade1: 2, grade2: 3 }[api.activeGrade] ?? 1;
-            const r = exportTimetableXlsx(
-              tctx,
-              state.placement,
-              `${fileLabel}_타임별시간표${ttSemester ? `_${ttSemester}` : ""}`,
-              { gradeNo, includeBands: true, semester: ttSemester, pins },
-            );
-            setTimetableMsg(
-              `타임별 시간표를 내려받았습니다 (${r.times}개 타임 · ${r.cols}열` +
-                (r.moved ? ` · 열이 바뀐 과목 ${r.moved}개)` : " · 모든 과목이 같은 열)") +
-                (r.released.length ? ` ⚠ 같은 열에 타임이 겹쳐 고정을 풀었습니다: ${r.released.join(", ")}` : ""),
-            );
-          }}
-          title="고른 학기의 배치를 타임(행) × 2-1, 2-2 …(열) 시간표로 내려받습니다. 같은 과목은 같은 열(안 되면 옆 열)에 놓고, 교사명 줄은 비워 둡니다."
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold rounded-xl"
+        <DownloadPreview
+          run={exportTimetable}
+          desc="고른 학기의 배치를 타임(행) × 2-1, 2-2 …(열) 시간표로 내려받습니다. 같은 과목은 같은 열(안 되면 옆 열)에 놓고, 교사명 줄은 비워 둡니다."
         >
-          <Download className="w-4 h-4" /> 타임별 시간표 엑셀
-        </button>
+          <button
+            onClick={() => {
+              const r = exportTimetable();
+              setTimetableMsg(
+                `타임별 시간표를 내려받았습니다 (${r.times}개 타임 · ${r.cols}열` +
+                  (r.moved ? ` · 열이 바뀐 과목 ${r.moved}개)` : " · 모든 과목이 같은 열)") +
+                  (r.released.length ? ` ⚠ 같은 열에 타임이 겹쳐 고정을 풀었습니다: ${r.released.join(", ")}` : ""),
+              );
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold rounded-xl"
+          >
+            <Download className="w-4 h-4" /> 타임별 시간표 엑셀
+          </button>
+        </DownloadPreview>
         {semesterKeys.length > 1 && (
           <label className="inline-flex items-center gap-1.5 text-sm text-stone-700" title="학기마다 같은 타임 문자(A, B…)를 쓰므로 시간표는 한 학기씩 내려받습니다">
             내보낼 학기

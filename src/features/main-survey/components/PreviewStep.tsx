@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { useState } from "react";
 import { FileText, Download, FileDown } from "lucide-react";
 import { GradeTabs } from "./GradeTabs";
@@ -48,14 +49,16 @@ export function PreviewStep({
             <FileDown className="w-4 h-4" />
             수강신청 확인서 다운로드(docx)
           </button>
-          <button
-            onClick={handleExport}
-            className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2"
-            disabled={activeData.length === 0}
-          >
-            <Download className="w-4 h-4" />
-            본조사 결과 다운로드
-          </button>
+          <DownloadPreview run={handleExport}>
+            <button
+              onClick={handleExport}
+              className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2"
+              disabled={activeData.length === 0}
+            >
+              <Download className="w-4 h-4" />
+              본조사 결과 다운로드
+            </button>
+          </DownloadPreview>
         </div>
       </div>
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import React from "react";
 import { FileText, Download } from "lucide-react";
 import { ChangeGradeLabel } from "../../year-data/components/ChangeGradeLabel";
@@ -85,14 +86,16 @@ export function AnalysisStep({
         </div>
 
         <div className="flex items-center gap-4 flex-wrap -mt-4">
-          <button
-            onClick={handleExportStep6}
-            className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2 whitespace-nowrap"
-            disabled={step6Data.length === 0}
-          >
-            <Download className="w-4 h-4" />
-            엑셀 다운로드
-          </button>
+          <DownloadPreview run={handleExportStep6}>
+            <button
+              onClick={handleExportStep6}
+              className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2 whitespace-nowrap"
+              disabled={step6Data.length === 0}
+            >
+              <Download className="w-4 h-4" />
+              엑셀 다운로드
+            </button>
+          </DownloadPreview>
           <button
             onClick={() => setShowOnlyApplicants(!showOnlyApplicants)}
             className={`px-4 py-2 text-sm font-medium rounded-lg border transition-colors flex items-center gap-2 whitespace-nowrap ${

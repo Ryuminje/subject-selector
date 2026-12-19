@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { useState } from "react";
 import { Download, FileSpreadsheet, Loader2, X } from "lucide-react";
 import {
@@ -95,12 +96,14 @@ export default function RosterExcelImport({
         고르세요. 빈 칸과 중복된 이름은 자동으로 걸러집니다.
       </p>
 
-      <button
-        onClick={downloadRosterTemplate}
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-cert hover:opacity-80 hover:underline mb-3"
-      >
-        <Download className="w-3.5 h-3.5" /> 예시 서식 내려받기
-      </button>
+      <DownloadPreview run={downloadRosterTemplate}>
+        <button
+          onClick={downloadRosterTemplate}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-cert hover:opacity-80 hover:underline mb-3"
+        >
+          <Download className="w-3.5 h-3.5" /> 예시 서식 내려받기
+        </button>
+      </DownloadPreview>
 
       <input
         type="file"

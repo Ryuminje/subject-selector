@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { CheckCircle2, Download, RotateCcw } from "lucide-react";
 import { GradeTabs } from "./GradeTabs";
 import { getClassRecommendation } from "../hooks/useDemandClassSummary";
@@ -76,14 +77,16 @@ export function ClassOpeningStep({
           <CheckCircle2 className="w-6 h-6 text-amber-600" />
           3단계: 과목 개설 여부 및 학급 분반 추천
         </h2>
-        <button
-          onClick={handleExportStep5}
-          className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2"
-          disabled={subjectStats[activeGrade].length === 0}
-        >
-          <Download className="w-4 h-4" />
-          {activeGrade === "pre1" ? "1학년" : activeGrade === "grade1" ? "2학년" : "3학년"} 개설 여부 엑셀 다운로드
-        </button>
+        <DownloadPreview run={handleExportStep5}>
+          <button
+            onClick={handleExportStep5}
+            className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2"
+            disabled={subjectStats[activeGrade].length === 0}
+          >
+            <Download className="w-4 h-4" />
+            {activeGrade === "pre1" ? "1학년" : activeGrade === "grade1" ? "2학년" : "3학년"} 개설 여부 엑셀 다운로드
+          </button>
+        </DownloadPreview>
       </div>
 
       <GradeTabs activeGrade={activeGrade} setActiveGrade={setActiveGrade} />

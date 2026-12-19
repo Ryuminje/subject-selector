@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { useState } from "react";
 import { FileText, Download } from "lucide-react";
 import type { CategorySummaryRow } from "../hooks/useMainClassSummary";
@@ -80,14 +81,16 @@ export function CategorySummaryStep({
             <FileText className="w-6 h-6 text-amber-600" />
             교과(군)별 시수 정리
           </h2>
-          <button
-            onClick={handleExportCategorySummary}
-            disabled={categorySummaryData.length === 0}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2"
-          >
-            <Download className="w-4 h-4" />
-            엑셀 다운로드
-          </button>
+          <DownloadPreview run={handleExportCategorySummary}>
+            <button
+              onClick={handleExportCategorySummary}
+              disabled={categorySummaryData.length === 0}
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              엑셀 다운로드
+            </button>
+          </DownloadPreview>
           <div className="flex gap-1 p-1 bg-stone-100 rounded-xl border border-stone-200">
             {([["table", "시수 정리표"], ["manual", `추가 과목${manualSubjects.length ? ` (${manualSubjects.length})` : ""}`]] as const).map(([v, label]) => (
               <button

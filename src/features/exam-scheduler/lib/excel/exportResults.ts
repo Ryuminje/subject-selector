@@ -9,6 +9,7 @@ import ExcelJS from 'exceljs';
 import type { GradeGroup, ResultRow, StudentKey } from '../domain/types';
 import { buildResults } from '../scheduling/buildResults';
 import { applySheetFormatting, safeSheetName } from './format';
+import { saveBlob } from '@/lib/saveWorkbook';
 
 /**
  * 출력 열 구성. 구 버전이 내부 계산용 열을 떨어낸 뒤 남긴 것과 같습니다.
@@ -96,8 +97,12 @@ export async function downloadResultsExcel(
   return true;
 }
 
-/** Blob을 파일로 저장시킵니다. 출력 기능들이 공통으로 씁니다. */
+/** Blob을 파일로 저장시킵니다. 출력 기능들이 공통으로 씁니다(미리보기 중이면 저장 대신 내용을 넘김). */
 export function triggerDownload(blob: Blob, fileName: string): void {
+  void saveBlob(blob, fileName, downloadNow);
+}
+
+function downloadNow(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

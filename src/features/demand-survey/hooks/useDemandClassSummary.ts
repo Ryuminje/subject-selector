@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 import { normalizeSubjectName } from "./useDemandUploads";
 import { useYearData } from "../../year-data/YearDataContext";
 import { cohortLabels } from "../../year-data/lib/gradeLabels";
@@ -207,7 +208,7 @@ export function useDemandClassSummary(
     const now = new Date();
     const p = (n: number) => String(n).padStart(2, "0");
     const stamp = `${p(now.getFullYear() % 100)}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`;
-    XLSX.writeFile(wb, `${cohortLabels(workYear)[activeGrade]}(${gradeNo}학년) 수요조사 결과 (${stamp}).xlsx`);
+    saveWorkbook(wb, `${cohortLabels(workYear)[activeGrade]}(${gradeNo}학년) 수요조사 결과 (${stamp}).xlsx`);
   };
 
   const handleExportStep5 = () => {
@@ -368,7 +369,7 @@ export function useDemandClassSummary(
     ];
 
     XLSX.utils.book_append_sheet(wb, ws, "과목 개설 여부");
-    XLSX.writeFile(wb, `Subject_Opening_${activeGrade === "pre1" ? "1학년" : activeGrade === "grade1" ? "2학년" : "3학년"}_Analysis.xlsx`);
+    saveWorkbook(wb, `Subject_Opening_${activeGrade === "pre1" ? "1학년" : activeGrade === "grade1" ? "2학년" : "3학년"}_Analysis.xlsx`);
   };
 
   const categorySummaryData = useMemo(() => {
@@ -718,7 +719,7 @@ export function useDemandClassSummary(
     ];
 
     XLSX.utils.book_append_sheet(wb, ws, "시수정리");
-    XLSX.writeFile(wb, `교과군별_시수정리표.xlsx`);
+    saveWorkbook(wb, `교과군별_시수정리표.xlsx`);
   };
 
   return {

@@ -1,8 +1,10 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { useState } from "react";
 import { Download } from "lucide-react";
 import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 import { exchangeTables, type ExchangeResult, type ExchangeTable } from "../lib/textbookExchange";
 import type { SortMode } from "../lib/rosterView";
 
@@ -25,7 +27,7 @@ function download(tables: ExchangeTable[], fileName: string) {
     ws["!cols"] = t.header.map(() => ({ wch: 16 }));
     XLSX.utils.book_append_sheet(wb, ws, t.name);
   });
-  XLSX.writeFile(wb, fileName);
+  saveWorkbook(wb, fileName);
 }
 
 interface Props {
@@ -56,13 +58,15 @@ export function TextbookExchangePanel({ result, sortMode, fileName }: Props) {
           바뀐 학생 <b>{result.changedStudents}</b>명 · 맞교환 <b>{result.swaps.length}</b>쌍 · 3명 돌리기 <b>{result.cycles.length}</b>조 · 전달 <b>{result.gives.length}</b>건 · 선생님께 반납{" "}
           <b>{result.collect.length}</b>권 · 직접 구매 <b>{result.distribute.length}</b>권
         </p>
-        <button
-          onClick={() => download(tables, fileName())}
-          className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"
-        >
-          <Download className="w-4 h-4" />
-          교과서 교환 명단 엑셀
-        </button>
+        <DownloadPreview run={() => download(tables, fileName())}>
+          <button
+            onClick={() => download(tables, fileName())}
+            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            교과서 교환 명단 엑셀
+          </button>
+        </DownloadPreview>
       </div>
 
       <div className="flex flex-wrap gap-2">

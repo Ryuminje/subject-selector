@@ -12,6 +12,7 @@ import { openEnvelopeLabels } from '@/features/exam-scheduler/lib/io/openEnvelop
 import { normalizeSubjectKey, splitTimetableCell } from '@/features/exam-scheduler/lib/domain/normalize';
 import { excludedKeySet, useSchedulerStore } from '@/features/exam-scheduler/lib/store/schedulerStore';
 import { GroupTabs } from './GroupTabs';
+import { DownloadPreview } from '@/components/ui/DownloadPreview';
 
 /**
  * 5단계: 시험실 배정 결과를 확인합니다.
@@ -50,6 +51,14 @@ export function ResultsStep() {
       setBusy(null);
     }
   }
+
+  // 내려받기 버튼: 누르면 runExport, 마우스를 올리면 같은 함수로 미리보기(데이터가 없으면 그 안내를 보여 줌)
+  const exportProps = (key: string, job: () => Promise<boolean>, emptyMessage: string) => ({
+    onClick: () => runExport(key, job, emptyMessage),
+    preview: async () => {
+      if (!(await job())) throw new Error(emptyMessage);
+    },
+  });
 
   const excludedKeysByGroup = () =>
     Object.fromEntries(groups.map((g) => [g.id, excludedKeySet(excludedStudents, g.id)]));
@@ -119,16 +128,14 @@ export function ResultsStep() {
             primary
             busy={busy === 'all'}
             disabled={busy !== null}
-            onClick={() =>
-              runExport(
-                'all',
-                () =>
-                  downloadResultsExcel(groups, '전체학년_최종_시험시간표.xlsx', {
-                    excludedKeysByGroup: excludedKeysByGroup(),
-                  }),
-                '저장할 데이터가 없습니다. 시간표와 시험실을 확인하세요.',
-              )
-            }
+            {...exportProps(
+              'all',
+              () =>
+                downloadResultsExcel(groups, '전체학년_최종_시험시간표.xlsx', {
+                  excludedKeysByGroup: excludedKeysByGroup(),
+                }),
+              '저장할 데이터가 없습니다. 시간표와 시험실을 확인하세요.',
+            )}
           >
             전체 학년 통합 시간표
           </ExportButton>
@@ -136,17 +143,15 @@ export function ResultsStep() {
           <ExportButton
             busy={busy === 'class'}
             disabled={busy !== null}
-            onClick={() =>
-              runExport(
-                'class',
-                () =>
-                  downloadClassSchedules(
-                    group,
-                    excludedKeySet(excludedStudents, group.id),
-                  ),
-                '저장할 데이터가 없습니다. 시간표와 시험실을 확인하세요.',
-              )
-            }
+            {...exportProps(
+              'class',
+              () =>
+                downloadClassSchedules(
+                  group,
+                  excludedKeySet(excludedStudents, group.id),
+                ),
+              '저장할 데이터가 없습니다. 시간표와 시험실을 확인하세요.',
+            )}
           >
             {group.name} 학급별 시간표
           </ExportButton>
@@ -154,17 +159,15 @@ export function ResultsStep() {
           <ExportButton
             busy={busy === 'individual'}
             disabled={busy !== null}
-            onClick={() =>
-              runExport(
-                'individual',
-                () =>
-                  downloadIndividualTimetable(
-                    group,
-                    excludedKeySet(excludedStudents, group.id),
-                  ),
-                '저장할 데이터가 없습니다. 시간표와 시험실을 확인하세요.',
-              )
-            }
+            {...exportProps(
+              'individual',
+              () =>
+                downloadIndividualTimetable(
+                  group,
+                  excludedKeySet(excludedStudents, group.id),
+                ),
+              '저장할 데이터가 없습니다. 시간표와 시험실을 확인하세요.',
+            )}
           >
             {group.name} 개인별 시간표
           </ExportButton>
@@ -172,13 +175,11 @@ export function ResultsStep() {
           <ExportButton
             busy={busy === 'study'}
             disabled={busy !== null}
-            onClick={() =>
-              runExport(
-                'study',
-                () => downloadStudyList(group),
-                '배정된 자습 명단이 없습니다. 4단계에서 자습 배정을 먼저 해주세요.',
-              )
-            }
+            {...exportProps(
+              'study',
+              () => downloadStudyList(group),
+              '배정된 자습 명단이 없습니다. 4단계에서 자습 배정을 먼저 해주세요.',
+            )}
           >
             {group.name} 통합 자습명단
           </ExportButton>
@@ -186,13 +187,11 @@ export function ResultsStep() {
           <ExportButton
             busy={busy === 'envelope'}
             disabled={busy !== null}
-            onClick={() =>
-              runExport(
-                'envelope',
-                async () => downloadEnvelope(groups, excludedKeysByGroup()),
-                '표지를 만들 데이터가 없습니다. 시간표와 시험실을 확인하세요.',
-              )
-            }
+            {...exportProps(
+              'envelope',
+              async () => downloadEnvelope(groups, excludedKeysByGroup()),
+              '표지를 만들 데이터가 없습니다. 시간표와 시험실을 확인하세요.',
+            )}
           >
             시험지 봉투 표지 (.xls)
           </ExportButton>
@@ -378,6 +377,8 @@ interface ExportButtonProps {
   busy: boolean;
   disabled: boolean;
   primary?: boolean;
+  /** 내려받기 버튼이면 미리보기용 함수(exportProps 가 채움) */
+  preview?: () => Promise<void>;
 }
 
 function ExportButton({
@@ -386,8 +387,9 @@ function ExportButton({
   busy,
   disabled,
   primary,
+  preview,
 }: ExportButtonProps) {
-  return (
+  const button = (
     <button
       type="button"
       onClick={onClick}
@@ -403,6 +405,7 @@ function ExportButton({
       {busy ? '만드는 중…' : children}
     </button>
   );
+  return preview ? <DownloadPreview run={preview}>{button}</DownloadPreview> : button;
 }
 
 interface StatProps {

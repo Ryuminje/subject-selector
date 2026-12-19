@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { Fragment, useMemo } from "react";
 import { Users, Download } from "lucide-react";
 import { ChangeGradeLabel } from "../../year-data/components/ChangeGradeLabel";
@@ -60,13 +61,15 @@ export function RosterStep({
 
         <div className="flex items-center gap-4 flex-wrap">
           <RosterViewControls sortMode={sortMode} setSortMode={setSortMode} />
-          <button
-            onClick={() => handleExportRoster(false)}
-            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"
-          >
-            <Download className="w-4 h-4" />
-            타임별 선택과목 출석부
-          </button>
+          <DownloadPreview run={() => handleExportRoster(false)}>
+            <button
+              onClick={() => handleExportRoster(false)}
+              className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              타임별 선택과목 출석부
+            </button>
+          </DownloadPreview>
           <div className="flex bg-stone-100 p-1 rounded-xl shrink-0">
             <button
               onClick={() => setChangeActiveGrade("grade2")}

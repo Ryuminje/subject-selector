@@ -1,6 +1,7 @@
 // 학생 × 타임 표 → .xlsx (xlsx-js-style). survey 계열 훅들과 같은 라이브러리/패턴.
 
 import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 import type { Assignment } from "../types";
 import { classKey, classLabel } from "./bands";
 import { studentRowsBySemester, timeLabel, type StudentRowsContext } from "./studentRows";
@@ -84,5 +85,5 @@ export function exportStudentTimesXlsx(
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "학생별 타임");
-  XLSX.writeFile(wb, fileName.endsWith(".xlsx") ? fileName : `${fileName}.xlsx`);
+  saveWorkbook(wb, fileName.endsWith(".xlsx") ? fileName : `${fileName}.xlsx`);
 }

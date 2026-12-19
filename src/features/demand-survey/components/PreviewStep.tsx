@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { FileText, Download } from "lucide-react";
 import { GradeTabs } from "./GradeTabs";
 import type { GradeKey, ProcessedStudent } from "../../../types";
@@ -29,14 +30,16 @@ export function PreviewStep({
           <FileText className="w-6 h-6 text-emerald-700" />
           2단계: 수요조사 결과 및 다운로드
         </h2>
-        <button
-          onClick={handleExport}
-          className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2"
-          disabled={activeData.length === 0}
-        >
-          <Download className="w-4 h-4" />
-          수요조사 결과 다운로드
-        </button>
+        <DownloadPreview run={handleExport}>
+          <button
+            onClick={handleExport}
+            className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-xl transition-colors shadow-lg shadow-emerald-500/25 flex items-center gap-2"
+            disabled={activeData.length === 0}
+          >
+            <Download className="w-4 h-4" />
+            수요조사 결과 다운로드
+          </button>
+        </DownloadPreview>
       </div>
 
       <GradeTabs activeGrade={activeGrade} setActiveGrade={setActiveGrade} />

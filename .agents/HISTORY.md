@@ -6,6 +6,17 @@
 
 ### 2026-12-19
 
+**내려받기 버튼에 마우스를 올리면 실제 파일 앞부분을 미리보기 (사용자 요청, 브랜치 `feature/download-preview`):**
+- 사용자 선택: 예시 그림이 아니라 지금 데이터로 만든 실제 표, 엑셀 버튼 전부 + 되는 경우 docx 등 다른 파일도. 나중에 "행·열 15개씩"으로 넓힘.
+- 방식: 저장 함수를 한 번 더 돌리되 저장만 가로챔. 엑셀 저장을 `XLSX.writeFile` 대신 `src/lib/saveWorkbook.ts`의 `saveWorkbook`으로, Blob 저장(시험 시간표 도우미 exceljs·xls, 확인서 docx)은 `saveBlob`으로 거치게 함. 미리보기 중에는 이 둘이 파일을 쓰지 않고 내용을 넘김. 그 사이 뜨는 알림·확인창("데이터 없음", "학번 못 찾음, 계속?")은 창 대신 미리보기 안 글로 보여 줌(확인창은 "계속"으로 보고 진행 — 저장은 가로채므로 아무 일도 없음).
+- 화면: `src/components/ui/DownloadPreview.tsx`로 버튼을 감쌈. 0.3초 뒤 열림, 표 15행×15열(병합 칸 반영), 시트 여러 개면 이름 표시, docx는 문단·표 줄 앞부분(이미 있던 `jszip`으로 읽음, 새 패키지 없음). 창은 `document.body`로 내보냄(animate-in의 transform 때문에 fixed 위치가 밀리던 문제). 감싸는 칸은 `display: contents`라 버튼 모양·줄바꿈이 감싸기 전과 같음(처음엔 inline-flex로 감쌌다가 줄바꿈이 달라진 것을 화면에서 보고 고침).
+- `run`에는 저장 부분만 넘김 — 화면 메시지를 바꾸는 핸들러는 저장 부분을 따로 떼어 냄(`exportTimetable`, `saveXlsx`, `saveRiro`, `saveApin`). 시험 시간표 도우미는 `ExportButton`에 `exportProps`로 클릭·미리보기를 같이 넘김. 확인서는 190명 전체가 오래 걸려 첫 학생 한 명만 만들어 보여 줌.
+- 미리보기(비동기)를 만드는 도중에 버튼을 누르면 그 저장이 가로채이므로, 다 만든 뒤 다시 누른 것으로 처리(`previewBusy`). 미리보기끼리는 차례로 돎.
+- 붙인 곳: 타임 배정 4, 수요조사 3, 본조사 6+확인서, 선택과목 변경 9, 시간표 작성 5, 시험 시간표 도우미 5, 연수 명단 예시 서식 1. 뺀 것: JSON 백업 저장, PDF 도구, 인쇄 화면(보강원·서명부), 성적 분석 저장.
+- `weekly-timetable/lib/excel.ts`만 `saveWorkbook`을 상대 경로로 import — selfcheck(`npx jiti`)가 `@/` 별칭을 못 읽어 처음에 실패했음.
+- 확인: tsc 통과, eslint 문제 수 파일마다 main과 같음(새로 생긴 것 0), weekly selfcheck ok. 브라우저에서 버튼마다 미리보기 파일 이름·행열 수 확인, 실제 클릭은 그대로 내려받아지고 마우스만 올려서는 화면 메시지가 안 바뀜. 브라우저로 못 본 버튼: 교과서 교환, 본조사 안 비교, 시간표 작성 배치 결과 3종(그 화면 데이터 준비가 필요해서 — 코드는 같은 방식). 실제 학생 이름이 든 미리보기는 화면 그림을 찍지 않고 파일 이름·줄 수만 봄.
+- 검사 팁: 브라우저 창에 포커스가 없으면 JS `button.focus()`로 focus 이벤트가 안 뜸 — 실제 마우스 올리기(hover)로 확인할 것.
+
 **코드 정리 — 기능은 그대로, 안 쓰는 코드·중복 지우기 (사용자 요청, 브랜치 `refactor/cleanup`에서 진행 후 확인하고 main에 합치기로):**
 - 저장·불러오기: 6개 탭(기초자료·수요조사·본조사·타임 배정·선택과목 변경·시간표 작성)에 똑같이 복사돼 있던 저장/불러오기 처리를 `year-data/lib/backupFile.ts`의 `saveAllBackups`/`loadAllBackups` 하나로 합침. 탭마다 다른 저장 파일 이름과 오류 알림 문구는 인자로 넘겨 그대로 둠. 바뀐 것은 개발자 콘솔 기록뿐(화면 알림 같음).
 - 안 쓰는 것: React import 16곳(자동 JSX라 필요 없음), 안 쓰는 변수(`isCompleteA/B`)·매개변수(`splitSectionStudents`의 `ctx`), `let`→`const`, 훅 의존성 경고 7건(`setGrades`·`setElectiveChangesArbitrary` — `useCohortState` setter가 안정적이라 동작 변화 없음).

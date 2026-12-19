@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import React, { useId, useState } from "react";
 import { BookmarkPlus, Calculator, Download, Import, Plus, Save, Trash2, X } from "lucide-react";
 import { exportCategorySummaryXlsx } from "../hooks/useMainClassSummary";
@@ -256,13 +257,15 @@ export function HoursSimStep({
         >
           <Import className="w-4 h-4" /> 4단계 결과 가져오기
         </button>
-        <button
-          onClick={exportXlsx}
-          disabled={cats.length === 0}
-          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-medium rounded-xl shadow-lg shadow-emerald-500/25 flex items-center gap-2"
-        >
-          <Download className="w-4 h-4" /> 엑셀 다운로드
-        </button>
+        <DownloadPreview run={exportXlsx}>
+          <button
+            onClick={exportXlsx}
+            disabled={cats.length === 0}
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-medium rounded-xl shadow-lg shadow-emerald-500/25 flex items-center gap-2"
+          >
+            <Download className="w-4 h-4" /> 엑셀 다운로드
+          </button>
+        </DownloadPreview>
         <div className="ml-auto flex items-center gap-4 text-xs text-stone-600">
           <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded bg-emerald-500/10 border border-emerald-300" />지정과목</span>
           <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded bg-amber-50 border border-amber-300" />선택과목</span>

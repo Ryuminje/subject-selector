@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import React from "react";
 import { FileText, Download, Lock, CheckCircle2, Undo2, Trash2, AlertTriangle } from "lucide-react";
 import { ChangeGradeLabel } from "../../year-data/components/ChangeGradeLabel";
@@ -191,13 +192,15 @@ export function ApplicationStep({
                   인원 균등화 최적화 알고리즘 ({changeActiveGrade === "grade2" ? "2학년" : "3학년"}만 적용)
                 </label>
               </div>
-              <button
-                onClick={handleExportChanges}
-                className="flex items-center gap-2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium rounded-lg shadow-md transition-all"
-              >
-                <Download className="w-3.5 h-3.5" />
-                엑셀 다운로드
-              </button>
+              <DownloadPreview run={handleExportChanges}>
+                <button
+                  onClick={handleExportChanges}
+                  className="flex items-center gap-2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium rounded-lg shadow-md transition-all"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  엑셀 다운로드
+                </button>
+              </DownloadPreview>
             </div>
             <div className="flex items-center gap-2">
               {confirmedCount > 0 && (

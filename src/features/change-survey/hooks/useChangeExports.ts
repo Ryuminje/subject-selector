@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 import type { ChangeGradeKey, GradeStringArrays, Step6Row, TimetableData } from "../types";
 import type { StudentTimeData } from "../../../types";
 import { sameSubject } from "../lib/subjectMatch";
@@ -227,7 +228,7 @@ export function useChangeExports(
     // 입학년도·학년은 이 탭의 학년 기준
     const who = rosterView.cohort ? `${rosterView.cohort}학년도 입학생(${prefix})` : prefix;
     const kind = isAfter ? "타임별 출석부(최종)" : "타임별 출석부";
-    XLSX.writeFile(wb, `${who} ${semesterLabel ? `${semesterLabel} ` : ""}${kind} (${fileStamp()}).xlsx`);
+    saveWorkbook(wb, `${who} ${semesterLabel ? `${semesterLabel} ` : ""}${kind} (${fileStamp()}).xlsx`);
   };
 
   const handleExportAttendanceRoster = () => {
@@ -412,7 +413,7 @@ export function useChangeExports(
     XLSX.utils.book_append_sheet(wb, ws, `출석부 명단`);
     // 파일명: "2026학년도 입학생(2학년) 1학기 출석부 표지 명단 (261128-2335).xlsx"
     const who = rosterView.cohort ? `${rosterView.cohort}학년도 입학생(${prefix})` : prefix;
-    XLSX.writeFile(wb, `${who} ${semesterLabel ? `${semesterLabel} ` : ""}출석부 표지 명단 (${fileStamp()}).xlsx`);
+    saveWorkbook(wb, `${who} ${semesterLabel ? `${semesterLabel} ` : ""}출석부 표지 명단 (${fileStamp()}).xlsx`);
   };
 
   const handleExportChanges = () => {
@@ -517,7 +518,7 @@ export function useChangeExports(
     if (wsApplicant) XLSX.utils.book_append_sheet(wb, wsApplicant, "신청자 변경내역");
     if (wsArbitrary) XLSX.utils.book_append_sheet(wb, wsArbitrary, "임의 변경내역");
 
-    XLSX.writeFile(wb, `${gradeNum}학년_선택과목_변경내역.xlsx`);
+    saveWorkbook(wb, `${gradeNum}학년_선택과목_변경내역.xlsx`);
   };
 
   const handleDownloadRiroschool = (grade: "grade2" | "grade3") => {
@@ -638,7 +639,7 @@ export function useChangeExports(
         }
       }
 
-      XLSX.writeFile(wb, `${grade === 'grade2' ? '2학년' : '3학년'}_리로스쿨_업로드용_최종.xlsx`);
+      saveWorkbook(wb, `${grade === 'grade2' ? '2학년' : '3학년'}_리로스쿨_업로드용_최종.xlsx`);
     } catch (e) {
       console.error(e);
       alert("엑셀 생성 중 오류가 발생했습니다.");
@@ -704,7 +705,7 @@ export function useChangeExports(
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "다년도분석");
-    XLSX.writeFile(wb, `${gradeNum}학년_다년도분석결과.xlsx`);
+    saveWorkbook(wb, `${gradeNum}학년_다년도분석결과.xlsx`);
   };
 
   const handleExportTimetable = () => {
@@ -811,7 +812,7 @@ export function useChangeExports(
     XLSX.utils.book_append_sheet(wb, ws, "타임별시간표");
     // 파일명: "2026학년도 입학생(2학년) 1학기 타임별 시간표 (261128-2335).xlsx" — 입학년도·학년은 이 탭의 학년 기준
     const who = rosterView.cohort ? `${rosterView.cohort}학년도 입학생(${gradeLabel})` : gradeLabel;
-    XLSX.writeFile(wb, `${who} ${semesterLabel ? `${semesterLabel} ` : ""}타임별 시간표 (${fileStamp()}).xlsx`);
+    saveWorkbook(wb, `${who} ${semesterLabel ? `${semesterLabel} ` : ""}타임별 시간표 (${fileStamp()}).xlsx`);
   };
 
   return {

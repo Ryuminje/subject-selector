@@ -3,6 +3,7 @@
 // 됩니다" 하는 견본이 있는 편이 훨씬 쉽습니다. A열=성명 한 줄에 한 명, 그 아래 예시 세 명은
 // 지우고 실제 명단으로 바꿔 쓰는 용도입니다.
 import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 
 const EXAMPLE_NAMES = ["홍길동", "김민준", "이서연"];
 
@@ -48,5 +49,5 @@ function buildTemplateSheet() {
 export function downloadRosterTemplate(): void {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, buildTemplateSheet(), "명단");
-  XLSX.writeFile(wb, "명단_예시서식.xlsx");
+  saveWorkbook(wb, "명단_예시서식.xlsx");
 }

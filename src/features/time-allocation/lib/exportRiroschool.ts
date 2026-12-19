@@ -4,6 +4,7 @@
 // 선택과목 변경 탭의 useChangeExports.ts handleDownloadRiroschool 와 같은 방식입니다.
 
 import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 import type { Assignment } from "../types";
 import { timeLabel, type StudentRowsContext } from "./studentRows";
 import { bandList, bandName, classKey } from "./bands";
@@ -199,6 +200,6 @@ export function exportRiroschoolXlsx(
     // 파일로 저장하지 않고 엑셀 내용(바이너리 문자열)을 돌려준다 — 선택과목 변경 탭이 업로드한 파일처럼 그대로 받는다
     return { ...res, binary: XLSX.write(wb, { type: "binary", bookType: "xlsx" }) as string };
   }
-  XLSX.writeFile(wb, fileName.endsWith(".xlsx") ? fileName : `${fileName}.xlsx`);
+  saveWorkbook(wb, fileName.endsWith(".xlsx") ? fileName : `${fileName}.xlsx`);
   return res;
 }

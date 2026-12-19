@@ -6,6 +6,8 @@ import { schoolName } from "@/config/hub";
 import { useYearData } from "../../year-data/YearDataContext";
 import { cohortLabels } from "../../year-data/lib/gradeLabels";
 import type { GradeKey, ProcessedStudent, SelectedSubjectHours, SubjectMap } from "../../../types";
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
+import { saveBlob } from "@/lib/saveWorkbook";
 import {
   CONFIRMATION_GRADE_LABEL,
   buildConfirmationDocx,
@@ -95,6 +97,26 @@ export function ConfirmationDownloadModal({
     });
   };
 
+  const docxBase = () => ({ schoolName, grade: activeGrade, schoolYear, signDate, selectedSubjectHours, subjectMap });
+  // 파일명: "2027학년도 입학생(1학년) 선택과목 수강신청 확인서 01반 (261128-2335).docx"
+  // 시각은 누른 순간 한 번만 정해 반별 파일이 모두 같은 값을 씁니다.
+  const fileNamer = () => {
+    const now = new Date();
+    const p = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${p(now.getFullYear() % 100)}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`;
+    return (scope: string) =>
+      `${cohortLabels(schoolYear)[activeGrade]}(${gradeLabel}) 선택과목 수강신청 확인서${scope ? ` ${scope}` : ""} (${stamp}).docx`;
+  };
+
+  // 미리보기: 첫 학생 한 명의 확인서만 만들어 글 앞부분을 보여 줌(전체를 만들면 오래 걸림)
+  const previewFirst = async () => {
+    if (targets.length === 0) throw new Error("고른 반에 학생이 없습니다.");
+    const blob = await buildConfirmationDocx({ ...docxBase(), students: targets.slice(0, 1) });
+    const nameOf = fileNamer();
+    const [firstClass] = groups[0] ?? [""];
+    await saveBlob(blob, splitFiles ? nameOf(firstClass ? `${firstClass}반` : "반미지정") : nameOf(allPicked ? "" : `${groups.map(([c]) => c).join("·")}반`), downloadBlob);
+  };
+
   const handleDownload = async () => {
     if (targets.length === 0) return;
     setBusy(true);
@@ -108,14 +130,8 @@ export function ConfirmationDownloadModal({
         if (!saveDir) return;
       }
 
-      const base = { schoolName, grade: activeGrade, schoolYear, signDate, selectedSubjectHours, subjectMap };
-      // 파일명: "2027학년도 입학생(1학년) 선택과목 수강신청 확인서 01반 (261128-2335).docx"
-      // 시각은 누른 순간 한 번만 정해 반별 파일이 모두 같은 값을 씁니다.
-      const now = new Date();
-      const p = (n: number) => String(n).padStart(2, "0");
-      const stamp = `${p(now.getFullYear() % 100)}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`;
-      const nameOf = (scope: string) =>
-        `${cohortLabels(schoolYear)[activeGrade]}(${gradeLabel}) 선택과목 수강신청 확인서${scope ? ` ${scope}` : ""} (${stamp}).docx`;
+      const base = docxBase();
+      const nameOf = fileNamer();
       // 폴더를 골랐으면 그 폴더에 바로 쓰고, 고를 수 없는 환경이면 브라우저 다운로드로 내려보냅니다.
       const deliver = async (blob: Blob, fileName: string) => {
         if (saveDir) await saveBlobToDirectory(saveDir, blob, fileName);
@@ -246,18 +262,20 @@ export function ConfirmationDownloadModal({
           <button onClick={onClose} className="px-4 py-2 text-sm font-semibold text-stone-600 hover:bg-stone-200 rounded-xl transition-colors">
             취소
           </button>
-          <button
-            onClick={handleDownload}
-            disabled={busy || targets.length === 0}
-            className="inline-flex items-center gap-2 px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold rounded-xl transition-colors"
-          >
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-            {busy && progress
-              ? `${progress} 만드는 중`
-              : fileCount > 1
-                ? `${targets.length}명 · 파일 ${fileCount}개 다운로드`
-                : `${targets.length}명 다운로드`}
-          </button>
+          <DownloadPreview run={previewFirst} desc="첫 학생 한 명의 확인서 앞부분입니다(학생마다 한 쪽씩 이어집니다).">
+            <button
+              onClick={handleDownload}
+              disabled={busy || targets.length === 0}
+              className="inline-flex items-center gap-2 px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold rounded-xl transition-colors"
+            >
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
+              {busy && progress
+                ? `${progress} 만드는 중`
+                : fileCount > 1
+                  ? `${targets.length}명 · 파일 ${fileCount}개 다운로드`
+                  : `${targets.length}명 다운로드`}
+            </button>
+          </DownloadPreview>
         </div>
       </div>
     </div>

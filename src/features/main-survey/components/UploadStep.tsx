@@ -1,5 +1,6 @@
 "use client";
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import React, { useState } from "react";
 import { Upload, File as FileIcon, Trash2, Download, GraduationCap, RotateCcw } from "lucide-react";
 import { GradeTabs } from "./GradeTabs";
@@ -151,14 +152,15 @@ export function UploadStep({
                 )}
               </div>
               <div className="space-y-1.5">
-                <button
-                  onClick={() => handleDownloadEdited(withOldId)}
-                  title="2단계에서 추가·삭제한 전입·전출 학생과 진급 학번을 반영한 설문 엑셀을 내려받습니다"
-                  className="w-full py-2 bg-white hover:bg-emerald-50 text-emerald-700 text-sm font-medium rounded-lg transition-colors border border-emerald-600 flex items-center justify-center gap-1.5"
-                >
-                  <Download className="w-4 h-4" />
-                  수정본 엑셀 다운로드
-                </button>
+                <DownloadPreview run={() => handleDownloadEdited(withOldId)} desc="2단계에서 추가·삭제한 전입·전출 학생과 진급 학번을 반영한 설문 엑셀을 내려받습니다">
+                  <button
+                    onClick={() => handleDownloadEdited(withOldId)}
+                    className="w-full py-2 bg-white hover:bg-emerald-50 text-emerald-700 text-sm font-medium rounded-lg transition-colors border border-emerald-600 flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-4 h-4" />
+                    수정본 엑셀 다운로드
+                  </button>
+                </DownloadPreview>
                 {isPromoted && (
                   <label className="flex items-center gap-1.5 text-xs text-stone-700 cursor-pointer select-none">
                     <input type="checkbox" checked={withOldId} onChange={e => setWithOldId(e.target.checked)} className="w-3.5 h-3.5 accent-emerald-600" />

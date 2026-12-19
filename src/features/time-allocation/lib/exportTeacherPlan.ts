@@ -1,6 +1,7 @@
 // 구획 교사 배치표 → .xlsx. time-allocation/lib/exportExcel.ts 와 같은 라이브러리·패턴입니다.
 
 import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "@/lib/saveWorkbook";
 import type { PlanResult } from "./teacherPlan";
 
 const HEADER_STYLE = {
@@ -48,5 +49,5 @@ export function exportTeacherPlanXlsx(plan: PlanResult, classes: number, fileNam
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "구획 배치표");
   XLSX.utils.book_append_sheet(wb, wsLoad, "교사별 시수");
-  XLSX.writeFile(wb, fileName.endsWith(".xlsx") ? fileName : `${fileName}.xlsx`);
+  saveWorkbook(wb, fileName.endsWith(".xlsx") ? fileName : `${fileName}.xlsx`);
 }

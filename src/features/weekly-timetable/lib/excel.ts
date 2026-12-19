@@ -2,6 +2,7 @@
 // 올릴 때는 학년·학기·과목·대상으로 수업을 찾습니다(열 순서는 상관없고 머리글 이름으로 찾음).
 
 import * as XLSX from "xlsx-js-style";
+import { saveWorkbook } from "../../../lib/saveWorkbook"; // 상대 경로: selfcheck(jiti)가 @/ 별칭을 못 읽음
 import { parseSlots, type CustomTime, type Grade, type Sem, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
 import { hourLabel, sortForAssign, teacherOrder, unitKey, unitShares } from "./units";
 
@@ -43,7 +44,7 @@ export function exportTemplate(units: Unit[], st: WeeklyYearState, teachers: str
     ["교사 열이 빈 줄은 올릴 때 건너뜁니다(이미 넣은 교사를 지우지 않습니다)."],
   ];
   XLSX.utils.book_append_sheet(wb, styledSheet(guide, [100]), "안내");
-  XLSX.writeFile(wb, fileName);
+  saveWorkbook(wb, fileName);
 }
 
 export interface ImportResult {
@@ -330,7 +331,7 @@ export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem
 export function exportApin(rows: ApinRows, fileName: string) {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows.aoa), "교사별 시수표");
-  XLSX.writeFile(wb, fileName);
+  saveWorkbook(wb, fileName);
 }
 
 // ── 교과별 시수배정표(수기) 올리기 ──

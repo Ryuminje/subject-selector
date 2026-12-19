@@ -5,6 +5,7 @@
 // 아래: 그 입력으로 만든 실제 타임 × 반 배치표.
 // 계산 전용 화면입니다 — 타임 배정 설정에는 아무것도 반영되지 않습니다.
 
+import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { useEffect, useMemo, useState } from "react";
 import { Calculator, Download, Plus, Trash2, Users, Wand2 } from "lucide-react";
 import { exportTeacherPlanXlsx } from "../lib/exportTeacherPlan";
@@ -315,12 +316,14 @@ export function TeacherPlanStep() {
             <Users className="w-5 h-5 text-amber-600 shrink-0" /> 배치 결과
           </h3>
           {plan && (
-            <button
-              onClick={() => exportTeacherPlanXlsx(plan, classes, "구획_교사배치표")}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-lg"
-            >
-              <Download className="w-4 h-4" /> 엑셀 내려받기
-            </button>
+            <DownloadPreview run={() => exportTeacherPlanXlsx(plan, classes, "구획_교사배치표")}>
+              <button
+                onClick={() => exportTeacherPlanXlsx(plan, classes, "구획_교사배치표")}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-lg"
+              >
+                <Download className="w-4 h-4" /> 엑셀 내려받기
+              </button>
+            </DownloadPreview>
           )}
         </div>
         {!plan ? (
