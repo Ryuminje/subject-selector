@@ -321,7 +321,7 @@ export function useElectiveChanges(
        [changeActiveGrade]: sortedGenerated
     }));
 
-  }, [enableOptimization, electiveChanges, applicantResult, parsedSampleData, timetableData, timeSlots, classCols, changeActiveGrade, confirmedBaseSchedules, lockedSubjects]);
+  }, [enableOptimization, electiveChanges, applicantResult, parsedSampleData, timetableData, timeSlots, classCols, changeActiveGrade, confirmedBaseSchedules, lockedSubjects, setElectiveChangesArbitrary]);
 
   // 신청자 결과 — 자동 분배(위 effect)가 이 결과를 고정한 채 남은 학생을 옮기므로 자동 분배 목록에는 기대지 않는다.
   // 화면·내보내기에 쓰는 전체 결과 = 신청자 결과 + 자동 분배(신청자가 아닌 학생의 타임 맞바꾸기)를 차례로 적용한 결과.

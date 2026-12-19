@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Lock, PencilLine, Plus, RotateCw, Trash2, X } from "lucide-react";
 import { FeaturePanel } from "./FeaturePanel";
 import { FileDrop } from "./FileDrop";

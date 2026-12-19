@@ -20,7 +20,7 @@ import { BaseDataNotice } from "../../features/year-data/components/BaseDataNoti
 import { excludedIdSet, isExcludedRow } from "../../features/year-data/lib/roster";
 import { GuideLink } from "@/features/guide/components/GuideLink";
 import { WorkYearSelect } from "../../features/year-data/components/WorkYearSelect";
-import { BACKUP_ACCEPT, readBackupFile, saveBackupFile } from "@/features/year-data/lib/backupFile";
+import { BACKUP_ACCEPT, loadAllBackups, saveAllBackups } from "@/features/year-data/lib/backupFile";
 import { JsonExportButton } from "@/features/year-data/components/JsonExportButton";
 
 const STEPS = [
@@ -77,54 +77,15 @@ export function TimeAllocationTab() {
     return editedSurveyDataUrl(data, rows) ?? data;
   };
 
-  // 다른 탭들과 동일한 저장/불러오기 번들 — MainSurveyTab.tsx 의 handleSaveBackup/handleLoadBackup 과 같은 로직.
+  // 저장/불러오기는 모든 탭이 같은 공용 함수(year-data/lib/backupFile.ts)를 씁니다.
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleSaveBackup = async (compress: boolean) => {
-    const w = window as unknown as Record<string, () => unknown>;
-    const fullBackup = {
-      version: 3,
-      demand: w.getDemandBackup?.() || {},
-      main: w.getMainBackup?.() || {},
-      change: w.getChangeBackup?.() || {},
-      timeAlloc: w.getTimeAllocBackup?.() || {},
-      base: w.getBaseBackup?.() || {},
-    };
-
-    // 압축 저장이 기본(.json.gz), compress=false 면 압축 없는 .json (공용 함수: year-data/lib/backupFile.ts)
-    await saveBackupFile(fullBackup, "2026학년도 타임(구획) 배정", compress);
-  };
+  const handleSaveBackup = (compress: boolean) => saveAllBackups("2026학년도 타임(구획) 배정", compress);
 
   const handleLoadBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
-    readBackupFile(file).then((content) => {
-      try {
-        const parsed = JSON.parse(content);
-        const w = window as unknown as Record<string, (obj: unknown) => void>;
-
-        if (parsed.version >= 2) {
-          w.loadDemandBackup?.(parsed.demand || {});
-          w.loadMainBackup?.(parsed.main || {});
-          w.loadChangeBackup?.(parsed.change || {});
-          w.loadTimeAllocBackup?.(parsed.timeAlloc || {});
-          w.loadBaseBackup?.(parsed.base || {});
-        } else {
-          w.loadDemandBackup?.(parsed);
-          w.loadMainBackup?.(parsed);
-          w.loadChangeBackup?.(parsed);
-        }
-
-        window.alert("작업 내역을 성공적으로 불러왔습니다.");
-      } catch (err) {
-        console.error("Failed to parse file:", err);
-        window.alert("파일 형식이 잘못되었습니다.");
-      }
-    }).catch((err) => {
-      console.error("Failed to read file:", err);
-      window.alert("파일을 읽을 수 없습니다.");
-    });
+    void loadAllBackups(file);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 

@@ -219,7 +219,7 @@ export function useTimeAllocation(): TimeAllocationApi {
     (mut: (g: TimeAllocGradeState) => TimeAllocGradeState) => {
       setGrades((prev) => ({ ...prev, [activeGrade]: mut(prev[activeGrade]) }));
     },
-    [activeGrade],
+    [activeGrade, setGrades],
   );
   const info = useCallback((text: string) => setMessage({ text, kind: "info" }), []);
   const err = useCallback((text: string) => setMessage({ text, kind: "error" }), []);
@@ -345,7 +345,7 @@ export function useTimeAllocation(): TimeAllocationApi {
         return prev;
       }
     });
-  }, [activeGrade]);
+  }, [activeGrade, setGrades]);
 
   const loadFromMain = useCallback(
     (snap: MainSurveySnapshot) => {
@@ -374,7 +374,7 @@ export function useTimeAllocation(): TimeAllocationApi {
         return { ...prev, [activeGrade]: next };
       });
     },
-    [activeGrade, cohortRoster],
+    [activeGrade, cohortRoster, setGrades],
   );
 
 
@@ -395,7 +395,7 @@ export function useTimeAllocation(): TimeAllocationApi {
         return { ...prev, [activeGrade]: { ...g, idGrade: grade ?? undefined, roster: { ...g.roster, students: r.students } } };
       });
     },
-    [activeGrade, cohortRoster],
+    [activeGrade, cohortRoster, setGrades],
   );
 
   const loadSampleText = useCallback(
@@ -412,7 +412,7 @@ export function useTimeAllocation(): TimeAllocationApi {
         }
       });
     },
-    [activeGrade],
+    [activeGrade, setGrades],
   );
 
   // ---------- 그리드 설정 (학기별) ----------
@@ -799,7 +799,7 @@ export function useTimeAllocation(): TimeAllocationApi {
       }
       return next;
     });
-  }, []);
+  }, [setGrades]);
 
   return {
     activeGrade,

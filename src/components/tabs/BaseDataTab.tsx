@@ -21,7 +21,7 @@ import type { PromotionEntry } from "../../features/main-survey/lib/promotion";
 import type { GradeKey } from "../../types";
 import { GuideLink } from "@/features/guide/components/GuideLink";
 import { WorkYearSelect } from "../../features/year-data/components/WorkYearSelect";
-import { BACKUP_ACCEPT, readBackupFile, saveBackupFile } from "@/features/year-data/lib/backupFile";
+import { BACKUP_ACCEPT, loadAllBackups, saveAllBackups } from "@/features/year-data/lib/backupFile";
 import { JsonExportButton } from "@/features/year-data/components/JsonExportButton";
 
 type BaseTab = "curriculum" | "hierarchy" | "promotion";
@@ -101,46 +101,12 @@ export function BaseDataTab() {
   // 단계 컴포넌트의 "다음 단계" 버튼이 옛 탭 id("upload")를 넘기면 이 탭의 마지막 단계로 보냅니다.
   const goTo = (tab: string) => setActiveTab(tab === "upload" ? "promotion" : (tab as BaseTab));
 
-  const handleSaveBackup = async (compress: boolean) => {
-    const w = window as Win;
-    const fullBackup = {
-      version: 3,
-      demand: w.getDemandBackup?.() || {},
-      main: w.getMainBackup?.() || {},
-      change: w.getChangeBackup?.() || {},
-      timeAlloc: w.getTimeAllocBackup?.() || {},
-      base: w.getBaseBackup?.() || {},
-    };
-    // 압축 저장이 기본(.json.gz), compress=false 면 압축 없는 .json (공용 함수: year-data/lib/backupFile.ts)
-    await saveBackupFile(fullBackup, "2026학년도 수강신청 도우미", compress);
-  };
+  const handleSaveBackup = (compress: boolean) => saveAllBackups("2026학년도 수강신청 도우미", compress);
 
   const handleLoadBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    readBackupFile(file).then((content) => {
-      try {
-        const parsed = JSON.parse(content);
-        const w = window as Win;
-        if (parsed.version >= 2) {
-          w.loadDemandBackup?.(parsed.demand || {});
-          w.loadMainBackup?.(parsed.main || {});
-          w.loadChangeBackup?.(parsed.change || {});
-          w.loadTimeAllocBackup?.(parsed.timeAlloc || {});
-          w.loadBaseBackup?.(parsed.base || {});
-        } else {
-          w.loadDemandBackup?.(parsed);
-          w.loadMainBackup?.(parsed);
-          w.loadChangeBackup?.(parsed);
-        }
-        window.alert("작업 내역을 성공적으로 불러왔습니다.");
-      } catch {
-        window.alert("올바르지 않은 백업 파일입니다.");
-      }
-    }).catch((err) => {
-      console.error("Failed to read file:", err);
-      window.alert("파일을 읽을 수 없습니다.");
-    });
+    void loadAllBackups(file, "올바르지 않은 백업 파일입니다.");
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { Lock, Search, X } from "lucide-react";
 import { sameSubject } from "../lib/subjectMatch";
 

@@ -3,7 +3,7 @@
 // ⑦ 배치 — 계산기(lib/solver.ts)를 Web Worker로 돌리고, 결과를 독립 검사기(lib/verify.ts)로 다시 세어 보여 줍니다.
 // 결과는 state.result[학기]에 저장되어 작업 내역 파일에 같이 들어갑니다. 표의 수업을 누르면 손으로 옮길 후보(lib/manual.ts)가 나옵니다.
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, Play, Square, Undo2, X } from "lucide-react";
 import * as XLSX from "xlsx-js-style";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";

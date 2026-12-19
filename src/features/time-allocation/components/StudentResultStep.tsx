@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ClipboardCopy, Download, Users } from "lucide-react";
 import type { TimeAllocationApi } from "../hooks/useTimeAllocation";
 import { useYearData } from "../../year-data/YearDataContext";

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Upload } from "lucide-react";
 
 /** 끌어다 놓거나 눌러서 고르는 파일 올리기 칸. 파일은 브라우저 메모리로만 읽습니다. */

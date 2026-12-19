@@ -443,7 +443,7 @@ export function useDemandUploads(
         completedBefore = historyMap[matchedKey].subjects;
       } else {
         const cleanName = name.replace(/\s+/g, "");
-        const matchedByName = Object.entries(historyMap).filter(([_, info]) => info.name.replace(/\s+/g, "") === cleanName);
+        const matchedByName = Object.entries(historyMap).filter(([, info]) => info.name.replace(/\s+/g, "") === cleanName);
         if (matchedByName.length === 1) {
           completedBefore = matchedByName[0][1].subjects;
         }

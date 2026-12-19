@@ -10,7 +10,7 @@ import { AssignStep, CheckStep, FrameStep, LimitsStep, PrinciplesStep, UnitsStep
 import { SolveStep } from "@/features/weekly-timetable/components/SolveStep";
 import { GuideLink } from "@/features/guide/components/GuideLink";
 import { WorkYearSelect } from "@/features/year-data/components/WorkYearSelect";
-import { BACKUP_ACCEPT, readBackupFile, saveBackupFile } from "@/features/year-data/lib/backupFile";
+import { BACKUP_ACCEPT, loadAllBackups, saveAllBackups } from "@/features/year-data/lib/backupFile";
 import { JsonExportButton } from "@/features/year-data/components/JsonExportButton";
 
 const STEPS = [
@@ -30,44 +30,13 @@ export function WeeklyTimetableTab() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const blockers = api.issues.filter((i) => i.level === "불가").length;
 
-  const handleSaveBackup = async (compress: boolean) => {
-    const w = window as unknown as Record<string, () => unknown>;
-    const fullBackup = {
-      version: 3,
-      demand: w.getDemandBackup?.() || {},
-      main: w.getMainBackup?.() || {},
-      change: w.getChangeBackup?.() || {},
-      timeAlloc: w.getTimeAllocBackup?.() || {},
-      base: w.getBaseBackup?.() || {},
-    };
-    await saveBackupFile(fullBackup, `${api.workYear}학년도 시간표 작성`, compress);
-  };
+  const handleSaveBackup = (compress: boolean) => saveAllBackups(`${api.workYear}학년도 시간표 작성`, compress);
 
   const handleLoadBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (fileInputRef.current) fileInputRef.current.value = "";
     if (!file) return;
-    readBackupFile(file)
-      .then((content) => {
-        const parsed = JSON.parse(content);
-        const w = window as unknown as Record<string, (obj: unknown) => void>;
-        if (parsed.version >= 2) {
-          w.loadDemandBackup?.(parsed.demand || {});
-          w.loadMainBackup?.(parsed.main || {});
-          w.loadChangeBackup?.(parsed.change || {});
-          w.loadTimeAllocBackup?.(parsed.timeAlloc || {});
-          w.loadBaseBackup?.(parsed.base || {});
-        } else {
-          w.loadDemandBackup?.(parsed);
-          w.loadMainBackup?.(parsed);
-          w.loadChangeBackup?.(parsed);
-        }
-        window.alert("작업 내역을 성공적으로 불러왔습니다.");
-      })
-      .catch((err) => {
-        console.error("Failed to load backup:", err);
-        window.alert("파일을 읽을 수 없거나 형식이 잘못되었습니다.");
-      });
+    void loadAllBackups(file, "파일을 읽을 수 없거나 형식이 잘못되었습니다.", "파일을 읽을 수 없거나 형식이 잘못되었습니다.");
   };
 
   return (

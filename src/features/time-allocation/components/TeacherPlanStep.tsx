@@ -5,7 +5,7 @@
 // 아래: 그 입력으로 만든 실제 타임 × 반 배치표.
 // 계산 전용 화면입니다 — 타임 배정 설정에는 아무것도 반영되지 않습니다.
 
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Calculator, Download, Plus, Trash2, Users, Wand2 } from "lucide-react";
 import { exportTeacherPlanXlsx } from "../lib/exportTeacherPlan";
 import {

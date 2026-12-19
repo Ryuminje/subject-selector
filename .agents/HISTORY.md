@@ -4,6 +4,16 @@
 
 ---
 
+### 2026-12-19
+
+**코드 정리 — 기능은 그대로, 안 쓰는 코드·중복 지우기 (사용자 요청, 브랜치 `refactor/cleanup`에서 진행 후 확인하고 main에 합치기로):**
+- 저장·불러오기: 6개 탭(기초자료·수요조사·본조사·타임 배정·선택과목 변경·시간표 작성)에 똑같이 복사돼 있던 저장/불러오기 처리를 `year-data/lib/backupFile.ts`의 `saveAllBackups`/`loadAllBackups` 하나로 합침. 탭마다 다른 저장 파일 이름과 오류 알림 문구는 인자로 넘겨 그대로 둠. 바뀐 것은 개발자 콘솔 기록뿐(화면 알림 같음).
+- 안 쓰는 것: React import 16곳(자동 JSX라 필요 없음), 안 쓰는 변수(`isCompleteA/B`)·매개변수(`splitSectionStudents`의 `ctx`), `let`→`const`, 훅 의존성 경고 7건(`setGrades`·`setElectiveChangesArbitrary` — `useCohortState` setter가 안정적이라 동작 변화 없음).
+- 일부러 안 건드린 것: 수요조사↔본조사 중복(실제 190~240줄 다름, AGENTS 경고), 남은 `any` 74개, 탭 본문의 `window.getXBackup` 대입.
+- 알려만 둔 것(확인 필요): 탭 5개의 저장 파일 이름에 "2026학년도"가 고정됨, `useChangeCurriculum.ts`의 `getChangeSubjectCategory`가 `targetGrade` 인자를 안 씀.
+- 확인: tsc 통과, eslint 문제 134→82, 자체 검사 5개 ok. 브라우저에서 6개 탭 저장(파일 이름·내용 예전과 같음)·불러오기(정상/잘못된 JSON/깨진 압축 — 탭별 예전 알림 그대로, 입력칸 비워짐)·저장→불러오기→저장 왕복 같음. 실제 학교 자료로는 안 해 봄.
+- 휴대폰 확인용으로 브랜치를 푸시해 Vercel 미리보기로 봄. 미리보기에는 DB 환경변수가 없음(운영 전용) — 쌤스 헬퍼 로그인은 안 되고 DB 없는 앱만 정상.
+
 ### 2026-12-18
 
 **타임(구획) 배정·시간표 작성 탭 모양을 다른 탭에 맞춤 (사용자 요청 "디자인·톤앤매너가 다르다"):**

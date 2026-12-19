@@ -1,6 +1,5 @@
 "use client";
 
-import React from "react";
 import { Database, FileDown, Trash2, Upload } from "lucide-react";
 import type { TimeAllocationApi } from "../hooks/useTimeAllocation";
 

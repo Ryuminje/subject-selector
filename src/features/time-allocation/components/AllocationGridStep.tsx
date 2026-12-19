@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { CheckCircle2, Download, RotateCcw, Sparkles, Wand2, XCircle } from "lucide-react";
 import { buildTimetableEntries, exportTimetableXlsx } from "../lib/exportTimetable";
 import type { TimeAllocationApi } from "../hooks/useTimeAllocation";
@@ -606,7 +606,7 @@ export function AllocationGridStep({ api, fileLabel = "" }: Props) {
                     // 분반이 겹친 칸(count>1)은 실제 배정 인원을 분반별로 나눠 "A1"/"A2" 로
                     // 구분해 보여줍니다 — 합계만 보이면 어느 학생이 어느 교실인지 알 수 없습니다.
                     const groups = assign
-                      ? splitSectionStudents(ctx, state.placement, assign, i, t)
+                      ? splitSectionStudents(state.placement, assign, i, t)
                       : Array.from({ length: count }, () => []);
                     const base = timeLabel({ startLetter: state.startLetter }, t);
                     return (

@@ -1,5 +1,5 @@
 // 작업 내역(저장하기·불러오기) 파일을 읽고 쓰는 공용 함수.
-// 5개 탭(기초자료·수요조사·본조사·타임배정·선택과목 변경)이 같은 파일을 쓰므로 한곳에 둡니다.
+// 6개 탭(기초자료·수요조사·본조사·타임배정·선택과목 변경·시간표 작성)이 같은 파일을 쓰므로 한곳에 둡니다.
 //
 // 저장: 기본은 gzip 으로 압축한 `.json.gz` (실제 학교 자료 기준 용량이 약 1/9). "JSON으로 내보내기"는 압축 없는 `.json`.
 // 불러오기: 파일 맨 앞 두 바이트(1f 8b)로 압축 여부를 알아보므로 옛 `.json` 도 새 `.json.gz` 도 그대로 열립니다.
@@ -74,5 +74,61 @@ export async function saveBackupFile(data: unknown, baseName: string, compress: 
       console.error("Failed to save file:", err);
       window.alert("파일 저장 중 오류가 발생했습니다.");
     }
+  }
+}
+
+// 각 탭이 window 에 올려 두는 묶음 읽기/쓰기 함수(getDemandBackup, loadDemandBackup 등).
+type BackupWindow = Record<string, ((arg?: unknown) => unknown) | undefined>;
+
+/** 모든 탭의 작업 내역을 한 묶음(version 3)으로 모아 저장합니다. 어느 탭에서 눌러도 같은 파일이 나옵니다. */
+export async function saveAllBackups(baseName: string, compress: boolean): Promise<void> {
+  const w = window as unknown as BackupWindow;
+  const fullBackup = {
+    version: 3,
+    demand: w.getDemandBackup?.() || {},
+    main: w.getMainBackup?.() || {},
+    change: w.getChangeBackup?.() || {},
+    timeAlloc: w.getTimeAllocBackup?.() || {},
+    base: w.getBaseBackup?.() || {},
+  };
+  await saveBackupFile(fullBackup, baseName, compress);
+}
+
+/**
+ * 저장 파일을 읽어 모든 탭에 나눠 넣습니다. version 1(묶음 이전) 파일도 받습니다.
+ * @param invalidMsg 내용이 잘못됐을 때 띄울 문구(탭마다 예전 문구를 그대로 씀)
+ * @param unreadableMsg 파일 자체를 못 읽었을 때 띄울 문구
+ */
+export async function loadAllBackups(
+  file: File,
+  invalidMsg = "파일 형식이 잘못되었습니다.",
+  unreadableMsg = "파일을 읽을 수 없습니다.",
+): Promise<void> {
+  let content: string;
+  try {
+    content = await readBackupFile(file);
+  } catch (err) {
+    console.error("Failed to read file:", err);
+    window.alert(unreadableMsg);
+    return;
+  }
+  try {
+    const parsed = JSON.parse(content);
+    const w = window as unknown as BackupWindow;
+    if (parsed.version >= 2) {
+      w.loadDemandBackup?.(parsed.demand || {});
+      w.loadMainBackup?.(parsed.main || {});
+      w.loadChangeBackup?.(parsed.change || {});
+      w.loadTimeAllocBackup?.(parsed.timeAlloc || {});
+      w.loadBaseBackup?.(parsed.base || {});
+    } else {
+      w.loadDemandBackup?.(parsed);
+      w.loadMainBackup?.(parsed);
+      w.loadChangeBackup?.(parsed);
+    }
+    window.alert("작업 내역을 성공적으로 불러왔습니다.");
+  } catch (err) {
+    console.error("Failed to parse file:", err);
+    window.alert(invalidMsg);
   }
 }

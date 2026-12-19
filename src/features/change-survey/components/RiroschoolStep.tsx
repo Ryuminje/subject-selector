@@ -1,6 +1,5 @@
 "use client";
 
-import React from "react";
 import { Download, File as FileIcon } from "lucide-react";
 import type { ChangeGradeKey } from "../types";
 import type { IdMode } from "../lib/rosterView";

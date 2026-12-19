@@ -115,8 +115,6 @@ export function ElectiveChangeTable({
             {(() => {
               const gradeData = data[changeActiveGrade];
               const sortedData = [...gradeData].sort((a, b) => {
-                  const isCompleteA = (a.studentId||'').trim() && (a.studentName||'').trim() && (a.beforeSubject||'').trim() && (a.afterSubject||'').trim();
-                  const isCompleteB = (b.studentId||'').trim() && (b.studentName||'').trim() && (b.beforeSubject||'').trim() && (b.afterSubject||'').trim();
                   const isPendingNewA = a.isNew;
                   const isPendingNewB = b.isNew;
                   if (isPendingNewA && !isPendingNewB) return -1;

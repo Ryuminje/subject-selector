@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Fragment, useMemo } from "react";
+import { Fragment, useMemo } from "react";
 import { Users, Download } from "lucide-react";
 import { ChangeGradeLabel } from "../../year-data/components/ChangeGradeLabel";
 import type { StudentTimeData } from "../../../types";
@@ -243,7 +243,7 @@ export function RosterStep({
                           const chosenSubject = student.timeSlotMap[slot];
                           if (!chosenSubject) return;
 
-                          let effectiveSubject = chosenSubject;
+                          const effectiveSubject = chosenSubject;
 
                           const matchedBase = Object.keys(bases).find(base => sameSubject(base, effectiveSubject));
 

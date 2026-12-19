@@ -3,7 +3,6 @@
 // PDF 다듬이 — 파일을 한 번 올리고, 미리보기를 보며 원하는 기능만 골라 한 번에 적용하는 한 화면짜리 앱.
 // 다른 쌤스 헬퍼 앱(연수 이수증 수거 등)과 같은 뼈대입니다: 맨 위 줄(허브로 돌아가기·앱 전환·계정) + 강조색 배너.
 
-import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, KeyRound, LogOut, ShieldCheck } from "lucide-react";

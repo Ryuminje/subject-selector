@@ -1,6 +1,5 @@
 "use client";
 
-import React from "react";
 import { Plus, Trash2, Wand2 } from "lucide-react";
 import type { TimeAllocationApi } from "../hooks/useTimeAllocation";
 import { bandList, classKeysOf } from "../lib/bands";

@@ -605,7 +605,6 @@ export function sectionLabel(baseLabel: string, ordinal: number, totalAtTime: nu
  * 기준이라 결정적 — 같은 입력이면 항상 같은 분반 구성). 분반이 1개면 길이 1인 배열.
  */
 export function splitSectionStudents(
-  ctx: AllocContext,
   placement: number[][],
   assign: Assignment,
   subjIdx: number,
@@ -649,7 +648,7 @@ export function buildSectionLabels(
   ctx.subjects.forEach((_subj, s) => {
     if (!placement[s]?.length) return;
     for (const t of new Set(placement[s])) {
-      const groups = splitSectionStudents(ctx, placement, assign, s, t);
+      const groups = splitSectionStudents(placement, assign, s, t);
       groups.forEach((group, gi) => {
         const label = sectionLabel(timeLabelOf(t), gi + 1, groups.length);
         group.forEach((i) => out.set(`${i}|${s}`, label));
