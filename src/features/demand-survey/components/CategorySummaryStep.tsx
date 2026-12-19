@@ -195,16 +195,29 @@ export function CategorySummaryStep({
                               type="number"
                               autoFocus
                               className="w-16 bg-stone-100 border border-stone-300 rounded px-2 py-1 text-center text-stone-800"
-                              value={manualClassCounts[key] !== undefined ? manualClassCounts[key] : ""}
-                              onChange={(e) => setManualClassCounts(p => ({ ...p, [key]: Number(e.target.value) || 0 }))}
+                              defaultValue={displayVal}
+                              onFocus={e => e.target.select()}
+                              onChange={(e) => {
+                                // 지금 반 수에서 시작(화살표도 여기서 위·아래). 비우면 직접 고친 값을 지워 원래 반 수로
+                                const v = e.target.value;
+                                setManualClassCounts(p => {
+                                  const next = { ...p };
+                                  if (v === "") delete next[key];
+                                  else next[key] = Math.max(0, Number(v) || 0);
+                                  return next;
+                                });
+                              }}
                               onKeyDown={e => { if (e.key === 'Enter') setEditingClasses(p => ({ ...p, [key]: false })) }}
                               onBlur={() => setEditingClasses(p => ({ ...p, [key]: false }))}
-                              placeholder={displayVal.toString()}
                             />
                           );
                         } else {
                           return (
-                            <span className="cursor-pointer hover:text-amber-600 font-medium" onClick={() => setEditingClasses(p => ({ ...p, [key]: true }))} title="클릭하여 수동 입력">
+                            <span
+                              className={`cursor-pointer hover:text-amber-600 ${manualClassCounts[key] !== undefined ? "rounded bg-amber-100 px-1.5 py-0.5 font-bold text-amber-800" : "font-medium"}`}
+                              onClick={() => setEditingClasses(p => ({ ...p, [key]: true }))}
+                              title={manualClassCounts[key] !== undefined ? "직접 고친 반 수입니다 — 칸을 비우면 원래 반 수로 돌아갑니다" : "클릭하여 수동 입력"}
+                            >
                               {displayVal || 0}
                             </span>
                           );
@@ -245,16 +258,29 @@ export function CategorySummaryStep({
                               type="number"
                               autoFocus
                               className="w-16 bg-stone-100 border border-stone-300 rounded px-2 py-1 text-center text-stone-800"
-                              value={manualClassCounts[key] !== undefined ? manualClassCounts[key] : ""}
-                              onChange={(e) => setManualClassCounts(p => ({ ...p, [key]: Number(e.target.value) || 0 }))}
+                              defaultValue={displayVal}
+                              onFocus={e => e.target.select()}
+                              onChange={(e) => {
+                                // 지금 반 수에서 시작(화살표도 여기서 위·아래). 비우면 직접 고친 값을 지워 원래 반 수로
+                                const v = e.target.value;
+                                setManualClassCounts(p => {
+                                  const next = { ...p };
+                                  if (v === "") delete next[key];
+                                  else next[key] = Math.max(0, Number(v) || 0);
+                                  return next;
+                                });
+                              }}
                               onKeyDown={e => { if (e.key === 'Enter') setEditingClasses(p => ({ ...p, [key]: false })) }}
                               onBlur={() => setEditingClasses(p => ({ ...p, [key]: false }))}
-                              placeholder={displayVal.toString()}
                             />
                           );
                         } else {
                           return (
-                            <span className="cursor-pointer hover:text-amber-600 font-medium" onClick={() => setEditingClasses(p => ({ ...p, [key]: true }))} title="클릭하여 수동 입력">
+                            <span
+                              className={`cursor-pointer hover:text-amber-600 ${manualClassCounts[key] !== undefined ? "rounded bg-amber-100 px-1.5 py-0.5 font-bold text-amber-800" : "font-medium"}`}
+                              onClick={() => setEditingClasses(p => ({ ...p, [key]: true }))}
+                              title={manualClassCounts[key] !== undefined ? "직접 고친 반 수입니다 — 칸을 비우면 원래 반 수로 돌아갑니다" : "클릭하여 수동 입력"}
+                            >
                               {displayVal || 0}
                             </span>
                           );

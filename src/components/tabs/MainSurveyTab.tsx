@@ -87,7 +87,6 @@ export function MainSurveyTab() {
   // 4단계 시수표 아래 「시수를 가져가는 사람」: 적은 시수는 그 교과의 학기별 총 시수에서 빠진다
   const [hoursDeductions, setHoursDeductions] = useState<HoursDeduction[]>([]);
   const [manualStep5Classes, setManualStep5Classes] = usePrefixedCohortMap<string>("main.manualStep5Classes", KEY_PREFIX_BY_GRADE);
-  const [editingStep5Classes, setEditingStep5Classes] = useState<{ [key: string]: boolean }>({});
   // 7단계(교과별 시수 조정) — 6단계와 완전히 따로 쓰는 연습판
   const [hoursSim, setHoursSim] = useState<SimCategory[]>([]);
   const [hoursSimPlans, setHoursSimPlans] = useState<SimPlan[]>([]);
@@ -304,8 +303,6 @@ export function MainSurveyTab() {
                       setStandardClassSize={setStandardClassSize}
                       manualStep5Classes={manualStep5Classes}
                       setManualStep5Classes={setManualStep5Classes}
-                      editingStep5Classes={editingStep5Classes}
-                      setEditingStep5Classes={setEditingStep5Classes}
                       demandOutcomes={demandOutcomes}
                     />
                   )}

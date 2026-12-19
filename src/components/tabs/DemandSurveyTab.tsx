@@ -62,7 +62,6 @@ export function DemandSurveyTab() {
   const [headTeacherCategoryInput, setHeadTeacherCategoryInput] = useState<string>("");
   const [editingTeachers, setEditingTeachers] = useState<{ [category: string]: boolean }>({});
   const [manualStep5Classes, setManualStep5Classes] = usePrefixedCohortMap<string>("demand.manualStep5Classes", KEY_PREFIX_BY_GRADE);
-  const [editingStep5Classes, setEditingStep5Classes] = useState<{ [key: string]: boolean }>({});
 
   if (typeof window !== "undefined") {
     (window as any).getDemandBackup = () => ({
@@ -238,8 +237,6 @@ export function DemandSurveyTab() {
                       setStandardClassSize={setStandardClassSize}
                       manualStep5Classes={manualStep5Classes}
                       setManualStep5Classes={setManualStep5Classes}
-                      editingStep5Classes={editingStep5Classes}
-                      setEditingStep5Classes={setEditingStep5Classes}
                     />
                   )}
                   {activeTab === "categorySummary" && (

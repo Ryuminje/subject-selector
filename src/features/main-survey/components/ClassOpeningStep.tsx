@@ -1,5 +1,8 @@
 "use client";
 
+import { useState } from "react";
+import { ClassCountSelect } from "../../year-data/components/ClassCountSelect";
+import { ClassGroupFilter, groupKeyOf, matchesFilter, resolveFilter, type ClassFilter } from "../../year-data/components/ClassGroupFilter";
 import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { CheckCircle2, Download, RotateCcw } from "lucide-react";
 import { GradeTabs } from "./GradeTabs";
@@ -16,8 +19,6 @@ interface ClassOpeningStepProps {
   setStandardClassSize: React.Dispatch<React.SetStateAction<{ [key in GradeKey]: number }>>;
   manualStep5Classes: { [key: string]: string };
   setManualStep5Classes: React.Dispatch<React.SetStateAction<{ [key: string]: string }>>;
-  editingStep5Classes: { [key: string]: boolean };
-  setEditingStep5Classes: React.Dispatch<React.SetStateAction<{ [key: string]: boolean }>>;
   /** 수요조사에서 가져온 과목별 결과(키 = outcomeKey(학기, 과목)). 있으면 "수요조사 결과" 비교 열을 보여 준다. */
   demandOutcomes?: Map<string, SubjectOutcome>;
 }
@@ -31,8 +32,6 @@ export function ClassOpeningStep({
   setStandardClassSize,
   manualStep5Classes,
   setManualStep5Classes,
-  editingStep5Classes,
-  setEditingStep5Classes,
   demandOutcomes,
 }: ClassOpeningStepProps) {
   const stats = subjectStats[activeGrade] || [];
@@ -43,19 +42,23 @@ export function ClassOpeningStep({
     const baseRemark = getClassRecommendation(stat.applicants, standardSize);
     const key = `${activeGrade}_${stat.semester}_${stat.subject}`;
     const displayRemark = manualStep5Classes[key] !== undefined ? manualStep5Classes[key] : baseRemark;
+    const groupKey = groupKeyOf(stat);
+    groupTotals[groupKey] ??= 0; // 모두 폐강인 군도 칩이 생기게 0으로 시작
     if (displayRemark !== "폐강" && !isNaN(Number(displayRemark))) {
-      const groupKey = `${stat.group}군(${stat.semester})`;
-      groupTotals[groupKey] = (groupTotals[groupKey] || 0) + Number(displayRemark);
+      groupTotals[groupKey] += Number(displayRemark);
     }
   });
-  const groups = Object.keys(groupTotals).sort();
+  // 표 거르기(전체·학기·군) — 화면에서만 씀. 고른 군이 지금 학년에 없으면 전체
+  const [filterRaw, setFilter] = useState<ClassFilter>("all");
+  const filter = resolveFilter(filterRaw, stats);
+  const rows = stats.filter(s => matchesFilter(s, filter));
 
   const groupSpans: number[] = [];
   const semSpans: number[] = [];
-  for (let idx = 0; idx < stats.length; idx++) {
-    if (idx === 0 || stats[idx].group !== stats[idx - 1].group) {
+  for (let idx = 0; idx < rows.length; idx++) {
+    if (idx === 0 || rows[idx].group !== rows[idx - 1].group) {
       let count = 1;
-      while (idx + count < stats.length && stats[idx + count].group === stats[idx].group) {
+      while (idx + count < rows.length && rows[idx + count].group === rows[idx].group) {
         count++;
       }
       groupSpans.push(count);
@@ -63,9 +66,9 @@ export function ClassOpeningStep({
       groupSpans.push(0);
     }
 
-    if (idx === 0 || stats[idx].group !== stats[idx - 1].group || stats[idx].semester !== stats[idx - 1].semester) {
+    if (idx === 0 || rows[idx].group !== rows[idx - 1].group || rows[idx].semester !== rows[idx - 1].semester) {
       let count = 1;
-      while (idx + count < stats.length && stats[idx + count].group === stats[idx].group && stats[idx + count].semester === stats[idx].semester) {
+      while (idx + count < rows.length && rows[idx + count].group === rows[idx].group && rows[idx + count].semester === rows[idx].semester) {
         count++;
       }
       semSpans.push(count);
@@ -104,16 +107,6 @@ export function ClassOpeningStep({
           </p>
         </div>
         <div className="flex flex-col md:flex-row items-end md:items-center gap-4">
-          {groups.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 mr-2">
-              {groups.map(grp => (
-                <div key={grp} className="flex items-center gap-1.5 bg-stone-100 border border-stone-300 px-2.5 py-1 rounded-lg shadow-inner">
-                  <span className="text-[11px] font-semibold text-stone-600 tracking-wider">{grp}:</span>
-                  <span className="text-[13px] font-bold text-amber-600">{groupTotals[grp]}반</span>
-                </div>
-              ))}
-            </div>
-          )}
           <button
             onClick={() => {
               if (confirm("수동으로 조정한 개설 반 수를 모두 초기화하시겠습니까?")) {
@@ -153,6 +146,10 @@ export function ClassOpeningStep({
         </div>
       </div>
 
+      {stats.length > 0 && (
+        <ClassGroupFilter stats={stats} totals={groupTotals} filter={filter} setFilter={setFilter} />
+      )}
+
       {subjectStats[activeGrade].length === 0 ? (
         <div className="bg-white/70 border border-stone-200 rounded-2xl p-8 text-center">
           <p className="text-stone-600">선택하신 학년의 데이터가 아직 없습니다. 교육과정 설정과 파일 업로드를 진행해 주세요.</p>
@@ -165,7 +162,7 @@ export function ClassOpeningStep({
                 <tr>
                   <th className="px-4 py-3 text-center border-r border-stone-200 min-w-[100px]">선택군</th>
                   <th className="px-4 py-3 text-center border-r border-stone-200 min-w-[120px]">학기</th>
-                  <th className="px-6 py-3 border-r border-stone-200">과목</th>
+                  <th className="px-6 py-3 border-r border-stone-200 min-w-[180px]">과목</th>
                   <th className="px-4 py-3 text-center border-r border-stone-200 min-w-[120px]">신청자 수(평균)</th>
                   <th className="px-4 py-3 text-center border-r border-stone-200 min-w-[120px]">개설 반 수</th>
                   <th className="px-4 py-3 text-center min-w-[120px]">개설여부</th>
@@ -173,7 +170,7 @@ export function ClassOpeningStep({
                 </tr>
               </thead>
               <tbody>
-                {stats.map((row, idx) => {
+                {rows.map((row, idx) => {
                   const baseRemark = getClassRecommendation(row.applicants, standardSize);
                   const key = `${activeGrade}_${row.semester}_${row.subject}`;
                   const displayRemark = manualStep5Classes[key] !== undefined ? manualStep5Classes[key] : baseRemark;
@@ -189,7 +186,6 @@ export function ClassOpeningStep({
                     openingStyle = "text-emerald-700 font-bold bg-emerald-500/10 px-2.5 py-1 rounded-md inline-block";
                   }
 
-                  const isEditable = displayRemark === "논의" || displayRemark.includes("~") || manualStep5Classes[key] !== undefined;
                   const averagePerClass = getAveragePerClass(row.applicants, displayRemark);
 
                   return (
@@ -217,25 +213,18 @@ export function ClassOpeningStep({
                         {row.applicants}명{averagePerClass !== null && ` (${averagePerClass}명)`}
                       </td>
                       <td className="px-4 py-3.5 text-center align-middle border-r border-stone-200">
-                        {editingStep5Classes[key] ? (
-                          <input
-                            type="text"
-                            autoFocus
-                            className="w-16 bg-stone-100 border border-stone-300 rounded px-2 py-1 text-center text-stone-800"
-                            value={manualStep5Classes[key] !== undefined ? manualStep5Classes[key] : baseRemark}
-                            onChange={(e) => setManualStep5Classes(p => ({ ...p, [key]: e.target.value }))}
-                            onKeyDown={e => { if (e.key === 'Enter') setEditingStep5Classes(p => ({ ...p, [key]: false })) }}
-                            onBlur={() => setEditingStep5Classes(p => ({ ...p, [key]: false }))}
-                          />
-                        ) : (
-                          <span
-                            className={isEditable ? "cursor-pointer hover:text-amber-600 font-medium" : "text-stone-600 font-medium"}
-                            onClick={() => { if (isEditable || true) setEditingStep5Classes(p => ({ ...p, [key]: true })) }}
-                            title={isEditable || true ? "클릭하여 수동 입력" : undefined}
-                          >
-                            {displayRemark}
-                          </span>
-                        )}
+                        <ClassCountSelect
+                          recommended={baseRemark}
+                          value={manualStep5Classes[key]}
+                          onChange={(v) =>
+                            setManualStep5Classes(p => {
+                              const next = { ...p };
+                              if (v === undefined) delete next[key];
+                              else next[key] = v;
+                              return next;
+                            })
+                          }
+                        />
                       </td>
                       <td className="px-4 py-3.5 text-center align-middle">
                         <span className={openingStyle}>{openingStatus}</span>

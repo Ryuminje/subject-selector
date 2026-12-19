@@ -516,9 +516,10 @@ export function useMainClassSummary(
         const gk = item.gradeLabel === "1" ? "pre1" : item.gradeLabel === "2" ? "grade1" : "grade2";
         const key = `${item.gradeLabel}_${item.subject}_${sem}${item.isSplit ? '_split' : ''}`;
 
-        if (item.isElective) return item.electiveClasses;
         if (item.isManual) return (sem === 1 ? item.manualClasses1 : item.manualClasses2) ?? totalClasses[gk];
+        // 4단계에서 직접 고친 반 수가 있으면 선택과목도 그 값(없으면 3단계 반 수)
         if (manualClassCounts[key] !== undefined) return manualClassCounts[key];
+        if (item.isElective) return item.electiveClasses;
 
         return item.isSplit ? 0 : totalClasses[gk];
       };
