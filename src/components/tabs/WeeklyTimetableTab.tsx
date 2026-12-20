@@ -17,7 +17,7 @@ const STEPS = [
   { key: "frame", label: "주간 틀", icon: LayoutGrid },
   { key: "units", label: "수업 목록", icon: List },
   { key: "assign", label: "교사 배정", icon: UserCheck },
-  { key: "limits", label: "교사 제한", icon: Ban },
+  { key: "limits", label: "교사 제한·중복 금지", icon: Ban },
   { key: "check", label: "시수·점검", icon: ClipboardCheck },
   { key: "principles", label: "원칙", icon: Scale },
   { key: "solve", label: "배치", icon: Play },

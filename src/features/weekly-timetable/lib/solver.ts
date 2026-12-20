@@ -5,22 +5,29 @@
 //    pin(공강·과목 지정) 시간은 그 칸 하나만 domain 으로 가져 움직이지 않는다.
 //  - H: 선택 타임 1시간. 학년 전체 반과 그 타임의 교사 모두가 같은 칸을 씀. 그 학년 어느 반이라도 고정 칸이면 못 놓음.
 //  - B: 타임 안 구획 수업 1시간(예: 체육/진로). 반→타임은 정해져 있고, 타임의 몇 번째 시간인지만 고름.
-// 방법: 빠듯한 것부터 넣는 첫 배치 → 담금질(옮기기·맞바꾸기). 반드시 지킬 것 위반은 1건에 HARD 점, 원칙은 중요도(1~3)점.
-// ponytail: 담금질 한 가지뿐. 반드시 지킬 것 위반이 band-sim 수준에서 0이 안 되면 OR-Tools(CP-SAT)로 바꿀지 사용자에게 묻기로 함.
+// 방법: 빠듯한 것부터 넣는 첫 배치 → 2단계 담금질(옮기기·맞바꾸기). 반드시 지킬 것 위반은 1건에 HARD 점, 원칙은 중요도(1~3)점.
+//  1단계(위반 고치기): 위반만 보고 0이 될 때까지(최대 phase1번). 원칙 변화는 무시 → 위반이 같은 움직임은 늘 받아들여 넓게 돌아다님.
+//  2단계(원칙 줄이기): 위반이 느는 움직임은 사실상 거부하고 낮은 온도로 원칙만 줄임(iterations번).
+// 2026-12-20 실제 자료로 OR-Tools CP-SAT와 비교: CP-SAT는 위반 0을 몇 초에 찾지만 원칙 줄이기가 약해(5분에 원칙 36건)
+// 담금질 2단계(원칙 6건)가 나음. CP-SAT 배치에서 출발해도 2단계 결과는 같아 쓰지 않음(경위 HISTORY.md).
 
-import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
+import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, SAME_TIME_WEIGHT, sameTimeKey, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
 
 export const HARD = 1000;
 
 export interface SolveInput {
   units: Unit[]; // 한 학기 것만
-  st: Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "fixedSubjects" | "assign" | "limits" | "limitGroups" | "principles">;
+  st: Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "fixedSubjects" | "assign" | "limits" | "limitGroups" | "sameTime" | "principles">;
   classes: Record<Grade, number>;
   seed: number;
-  iterations: number;
+  iterations: number; // 2단계(원칙 줄이기) 횟수
+  phase1?: number; // 1단계(위반 고치기) 최대 횟수, 없으면 iterations
+  quitIfHard?: boolean; // 1단계에서 위반을 0으로 못 만들면 2단계 없이 끝냄(이미 위반 0 결과가 있어 이 시도가 쓸모없을 때)
 }
 export interface SolveProgress {
-  iter: number;
+  phase: 1 | 2;
+  iter: number; // 그 단계 안에서
+  span: number; // 그 단계 최대 횟수
   total: number;
   best: number;
   bestHard: number;
@@ -258,8 +265,41 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     return b;
   });
   const maxDay = teacherNames.map((n) => limitOf(st, n)?.maxPerDay ?? 99);
+  const runsOk = teacherNames.map((n) => !!limitOf(st, n)?.runsOk);
   const timeTeacherSet = timeTeachers.map((ts) => [...new Set(ts)]);
   const timeBTeachers = timeB.map((bs) => [...new Set(bs.map((e) => evTeacher[e]).filter((t) => t >= 0))]);
+
+  // 교과 같은 시간 중복 금지 묶음: 반 수업·구획·분담 시간은 1개씩, 나누지 않은 선택 칸은 타임 시간마다 1개씩
+  const sameT = (st.sameTime ?? []).filter((x) => x.subjects.length);
+  const Q = sameT.length;
+  const qCap = sameT.map((x) => x.cap);
+  const qMust = sameT.map((x) => x.must);
+  const groupsOf = (u: Unit) => (u.kind === "공강" ? [] : sameT.flatMap((x, q) => (x.subjects.includes(sameTimeKey(u.grade, u.subject)) ? [q] : [])));
+  const evQ: number[][] = Array.from({ length: E }, () => []);
+  const qEv: number[][] = Array.from({ length: Q }, () => []);
+  const qH: Array<Array<[number, number]>> = Array.from({ length: Q }, () => []); // [H 사건, 칸 수]
+  const timeQ: Set<number>[] = timeKeys.map(() => new Set());
+  if (Q) {
+    for (let e = 0; e < E; e++)
+      if (kind[e] !== K.H)
+        for (const q of groupsOf(units[evUnit[e]])) {
+          evQ[e].push(q);
+          qEv[q].push(e);
+          if (kind[e] === K.B) timeQ[evTk[e]].add(q);
+        }
+    const mult = new Map<string, number>(); // `${q}|${tk}` → 나누지 않은 칸 수
+    for (const u of units)
+      if (u.time && !u.partial)
+        for (const q of groupsOf(u)) {
+          const k = `${q}|${tkOf.get(`${u.grade}|${u.time}`)}`;
+          mult.set(k, (mult.get(k) ?? 0) + 1);
+        }
+    for (const [k, m] of mult) {
+      const [q, tk] = k.split("|").map(Number);
+      timeQ[tk].add(q);
+      for (const e of timeH[tk]) qH[q].push([e, m]);
+    }
+  }
 
   // ── 비용 ──
   const cnt = new Int16Array(S);
@@ -306,7 +346,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
           if (mustMaxDay) hard += perDay[d] - dayCap;
           else soft += W.maxDay * (perDay[d] - dayCap);
         }
-    if (W.triple) soft += W.triple * runs(lunchBreak);
+    if (W.triple && !runsOk[t]) soft += W.triple * runs(lunchBreak);
     if (W.tco) {
       for (const e of tEvents[t]) if (kind[e] !== K.H && !isCol[evClass[e]] && !skipVisit[evSubj[e]] && bump(dayOf[slotOf(e)] * C + evClass[e]) > 1) soft += W.tco;
       clearDc();
@@ -374,12 +414,25 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     return soft;
   }
 
-  // 비용은 [반드시 지킬 것 위반 수, 원칙 점수] 두 갈래로 따로 보관. 담금질 중에는 위반 1건의 무게(hardW)를 서서히 올린다
+  /** 묶음 하나: 한 칸에 묶음 수업이 cap을 넘은 만큼. 반드시 → 위반, 되도록 → 원칙 SAME_TIME_WEIGHT점씩 */
+  function sameTimeCost(q: number): number {
+    cnt.fill(0);
+    for (const e of qEv[q]) cnt[slotOf(e)]++;
+    for (const [e, m] of qH[q]) cnt[slot[e]] += m;
+    let over = 0;
+    for (let s = 0; s < S; s++) if (cnt[s] > qCap[q]) over += cnt[s] - qCap[q];
+    hardPart = qMust[q] ? over : 0;
+    return qMust[q] ? 0 : SAME_TIME_WEIGHT * over;
+  }
+
+  // 비용은 [반드시 지킬 것 위반 수, 원칙 점수] 두 갈래로 따로 보관(담금질 단계마다 쓰는 법이 다름 — 위 '담금질' 참고)
   const tCost = new Float64Array(T);
   const tHard = new Float64Array(T);
   const cCost = new Float64Array(C);
   const cHard = new Float64Array(C);
   const gCost = new Float64Array(4);
+  const qCost = new Float64Array(Q);
+  const qHard = new Float64Array(Q);
   let totH = 0;
   let totS = 0;
   const recalcAll = () => {
@@ -394,12 +447,17 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
       totH += cHard[c] = hardPart;
     }
     for (let g = 1; g <= 3; g++) totS += gCost[g] = gradeCost(g);
+    for (let q = 0; q < Q; q++) {
+      totS += qCost[q] = sameTimeCost(q);
+      totH += qHard[q] = hardPart;
+    }
   };
 
   // 한 번의 움직임이 건드리는 것들
   const affT = new Set<number>();
   const affC = new Set<number>();
   const affG = new Set<number>();
+  const affQ = new Set<number>();
   const touch = (e: number) => {
     if (kind[e] === K.H) {
       const tk = evTk[e];
@@ -407,9 +465,11 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
       gClasses[timeGrade[tk]].forEach((c) => affC.add(c));
       timeTeacherSet[tk].forEach((t) => affT.add(t));
       timeBTeachers[tk].forEach((t) => affT.add(t));
+      timeQ[tk].forEach((q) => affQ.add(q));
     } else {
       if (evTeacher[e] >= 0) affT.add(evTeacher[e]);
       affC.add(evClass[e]);
+      evQ[e].forEach((q) => affQ.add(q));
     }
   };
   let oldH = 0;
@@ -419,11 +479,13 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     affT.forEach((t) => ((s += tCost[t]), (oldH += tHard[t])));
     affC.forEach((c) => ((s += cCost[c]), (oldH += cHard[c])));
     affG.forEach((g) => (s += gCost[g]));
+    affQ.forEach((q) => ((s += qCost[q]), (oldH += qHard[q])));
     return s;
   };
   const newT = new Map<number, [number, number]>();
   const newC = new Map<number, [number, number]>();
   const newG = new Map<number, number>();
+  const newQ = new Map<number, [number, number]>();
   let newH = 0;
   const newCost = () => {
     let s = 0;
@@ -431,6 +493,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     newT.clear();
     newC.clear();
     newG.clear();
+    newQ.clear();
     affT.forEach((t) => {
       const v = teacherCost(t);
       newT.set(t, [v, hardPart]);
@@ -448,6 +511,12 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
       newG.set(g, v);
       s += v;
     });
+    affQ.forEach((q) => {
+      const v = sameTimeCost(q);
+      newQ.set(q, [v, hardPart]);
+      s += v;
+      newH += hardPart;
+    });
     return s;
   };
   const commit = () => {
@@ -460,11 +529,16 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
       cHard[c] = h;
     });
     newG.forEach((v, g) => (gCost[g] = v));
+    newQ.forEach(([v, h], q) => {
+      qCost[q] = v;
+      qHard[q] = h;
+    });
   };
   const clearAff = () => {
     affT.clear();
     affC.clear();
     affG.clear();
+    affQ.clear();
   };
 
   // ── 첫 배치: 일단 아무 데나 놓고, 타임 → 반 수업(쓸 수 있는 칸이 적은 것부터) 순서로 비용이 가장 작은 칸에 다시 놓는다 ──
@@ -524,22 +598,30 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   let bestSlot = slot.slice();
   let bestIdx = hIdx.slice();
   const N = inp.iterations;
-  const T0 = 30;
-  const T1 = 0.05;
+  const N1 = inp.phase1 ?? N;
+  // 온도: 1단계는 위반 수 단위(0.5 → 0.05), 2단계는 원칙 점수 단위(4 → 0.05). 2026-12-20 실제 자료로 고른 값
+  const P1 = [0.5, 0.05];
+  const P2 = [4, 0.05];
   const changed: Array<[number, number, 0 | 1]> = []; // [사건, 옛 값, 0=칸 1=타임 안 시간]
   const set = (e: number, v: number, which: 0 | 1) => {
     changed.push([e, which ? hIdx[e] : slot[e], which]);
     if (which) hIdx[e] = v;
     else slot[e] = v;
   };
-  for (let it = 0; it < N; it++) {
-    if ((it & 4095) === 0) {
-      onProgress?.({ iter: it, total: totH * HARD + totS, best: bestH * HARD + bestS, bestHard: bestH });
+  let phase: 1 | 2 = totH > 0 ? 1 : 2;
+  let it2 = 0;
+  for (let it = 0; phase === 1 || it2 < N; it++) {
+    if (phase === 1 && (totH === 0 || it >= N1)) {
+      if (totH > 0 && inp.quitIfHard) break;
+      phase = 2;
+    }
+    const pi = phase === 1 ? it : it2++;
+    if ((pi & 4095) === 0) {
+      onProgress?.({ phase, iter: pi, span: phase === 1 ? N1 : N, total: totH * HARD + totS, best: bestH * HARD + bestS, bestHard: bestH });
       if (shouldStop?.()) break;
     }
     if (totH === 0 && totS === 0) break;
-    const temp = T0 * Math.pow(T1 / T0, it / N);
-    const hardW = 20 * Math.pow(HARD / 20, it / N);
+    const temp = phase === 1 ? HARD * P1[0] * Math.pow(P1[1] / P1[0], it / N1) : P2[0] * Math.pow(P2[1] / P2[0], pi / N);
     clearAff();
     changed.length = 0;
     const r = rand();
@@ -593,7 +675,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     } else continue;
     const dS = newCost() - oldCost();
     const dH = newH - oldH;
-    const delta = hardW * dH + dS;
+    const delta = HARD * dH + (phase === 1 ? 0 : dS);
     if (delta <= 0 || rand() < Math.exp(-delta / temp)) {
       commit();
       totH += dH;
@@ -623,13 +705,14 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   timeKeys.forEach((key, tk) => (out.times[key] = timeH[tk].map((e) => slotNames[slot[e]])));
   for (let e = 0; e < E; e++) if (kind[e] !== K.H) (out.slots[units[evUnit[e]].key] ??= []).push(slotNames[slotOf(e)]);
   for (const u of units) if (u.time && !u.partial) out.slots[u.key] = out.times[`${u.grade}|${u.time}`] ?? [];
-  onProgress?.({ iter: N, total: hard * HARD + totS, best: hard * HARD + totS, bestHard: hard });
+  const span = phase === 1 ? N1 : N; // 1단계에서 끝났으면(quitIfHard) 1단계로 보고
+  onProgress?.({ phase, iter: span, span, total: hard * HARD + totS, best: hard * HARD + totS, bestHard: hard });
   return out;
 }
 
 /** 계산에 쓴 입력의 지문(입력이 바뀌었는지 보려는 것) */
 export function inputSig(inp: Pick<SolveInput, "units" | "st" | "classes">): string {
-  const txt = JSON.stringify([inp.units.map((u) => [u.key, u.hours, u.band ?? "", u.pin?.join() ?? "", u.hourIdx?.join() ?? "", u.timeHours ?? ""]), inp.st.frame, inp.st.classFixed, inp.st.fixedSpec ?? {}, inp.st.classFixedSpec ?? {}, inp.st.fixedSubjects, inp.st.assign, inp.st.limits, inp.st.principles, inp.classes, ...(inp.st.limitGroups?.length ? [inp.st.limitGroups] : [])]);
+  const txt = JSON.stringify([inp.units.map((u) => [u.key, u.hours, u.band ?? "", u.pin?.join() ?? "", u.hourIdx?.join() ?? "", u.timeHours ?? ""]), inp.st.frame, inp.st.classFixed, inp.st.fixedSpec ?? {}, inp.st.classFixedSpec ?? {}, inp.st.fixedSubjects, inp.st.assign, inp.st.limits, inp.st.principles, inp.classes, ...(inp.st.limitGroups?.length ? [inp.st.limitGroups] : []), ...(inp.st.sameTime?.length ? [{ sameTime: inp.st.sameTime }] : [])]);
   let h = 5381;
   for (let i = 0; i < txt.length; i++) h = (Math.imul(h, 33) ^ txt.charCodeAt(i)) >>> 0;
   return h.toString(36);

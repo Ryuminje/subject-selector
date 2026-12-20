@@ -6,7 +6,7 @@ import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
-import { PRINCIPLES, frameSlots, limitOf, slotName, specLabel, specOf, type CustomTime, type LimitGroup, type FixedSpec, type Grade, type Sem, type SemSettings, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
+import { PRINCIPLES, frameSlots, limitOf, slotName, specLabel, specOf, type CustomTime, type LimitGroup, type SameTimeLimit, sameTimeKey, type FixedSpec, type Grade, type Sem, type SemSettings, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
 import { crossGroups, crossKey, defaultFirstHalf, hourLabel, makeExtras, parseCustomTime, sortForAssign, subjectKey, unitShares } from "../lib/units";
 import { apinRows, exportApin, exportTemplate, importApin, importHoursTable, importWorkbook, gapKind, type GapReport } from "../lib/excel";
 
@@ -739,7 +739,9 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
         return;
       }
       const r = importWorkbook(buf, units, state.frame);
-      update((s) => ({ ...s, assign: { ...s.assign, ...r.assign }, limits: { ...s.limits, ...r.limits }, homeroom: { ...s.homeroom, ...r.homeroom } }));
+      // 엑셀 양식에 없는 '연강 원칙에서 빼기'는 올려도 그대로 둠
+      const keepRuns = (t: string, l: TeacherLimit) => (state.limits[t]?.runsOk ? { ...l, runsOk: true } : l);
+      update((s) => ({ ...s, assign: { ...s.assign, ...r.assign }, limits: { ...s.limits, ...Object.fromEntries(Object.entries(r.limits).map(([t, l]) => [t, keepRuns(t, l)])) }, homeroom: { ...s.homeroom, ...r.homeroom } }));
       setMsg({
         ok: `교사 ${Object.keys(r.assign).length}줄, 교사 제한 ${Object.keys(r.limits).length}명, 담임 ${Object.keys(r.homeroom).length}반을 넣었습니다.`,
         errs: [...r.unmatched.map((x) => `수업을 찾지 못함: ${x}`), ...r.badSlots.map((x) => `불가시간을 읽지 못함: ${x}`)],
@@ -923,7 +925,7 @@ function GapFixer({ gaps, sem, units, assign, onPick, onClose }: { gaps: GapRepo
   );
 }
 
-// ④ 교사 제한 ──────────────────────────────────────────
+// ④ 교사 제한·중복 금지 ──────────────────────────────────────────
 export function LimitsStep({ api }: { api: WeeklyApi }) {
   const { state, update, teachers, loads } = api;
   const [who, setWho] = useState("");
@@ -933,7 +935,7 @@ export function LimitsStep({ api }: { api: WeeklyApi }) {
   const setLim = (fn: (l: typeof lim) => typeof lim) => update((s) => ({ ...s, limits: { ...s.limits, [t]: fn(s.limits[t] ?? { blocked: [] }) } }));
   const load = loads.find((l) => l.teacher === t);
   const groups = state.limitGroups ?? [];
-  const withLimits = teachers.filter((x) => limitOf(state, x)?.blocked.length || limitOf(state, x)?.maxPerDay);
+  const withLimits = teachers.filter((x) => limitOf(state, x)?.blocked.length || limitOf(state, x)?.maxPerDay || limitOf(state, x)?.runsOk);
   const myGroups = groups.filter((g) => g.members.includes(t));
   // 묶음 때문에 막힌 칸 → 묶음 이름(교사 화면에서는 못 풂)
   const groupHit = (s: string) => myGroups.filter((g) => g.blocked.includes(s)).map((g) => g.name).join("·");
@@ -942,7 +944,7 @@ export function LimitsStep({ api }: { api: WeeklyApi }) {
     <div className="grid lg:grid-cols-[auto_1fr] gap-5 items-start">
       <div className="space-y-5">
         <div className={card}>
-          <CopyOtherSem api={api} keys={["limits", "limitGroups"]} what="교사 제한·묶음" />
+          <CopyOtherSem api={api} keys={["limits", "limitGroups", "sameTime"]} what="교사 제한·묶음·중복 금지" />
           <div className="flex flex-wrap items-center gap-2 mb-4">
             <select value={t} onChange={(e) => setWho(e.target.value)} className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm bg-white">
               {!teachers.length && <option value="">교사 없음 — ③에서 먼저 배정하세요</option>}
@@ -985,22 +987,25 @@ export function LimitsStep({ api }: { api: WeeklyApi }) {
                 시간
                 {limitOf(state, t)?.maxPerDay !== lim.maxPerDay && <span className="text-xs text-violet-800">(묶음 때문에 {limitOf(state, t)?.maxPerDay}시간)</span>}
               </label>
+              <RunsOkBox on={!!lim.runsOk} viaGroup={!lim.runsOk && !!limitOf(state, t)?.runsOk} set={(v) => setLim((l) => ({ ...l, runsOk: v || undefined }))} />
             </>
           )}
         </div>
         <GroupCard api={api} />
+        <SameTimeCard api={api} />
       </div>
       <div className={card}>
         <h3 className="font-bold text-stone-800 mb-3">제한이 있는 교사 {withLimits.length}명</h3>
         <p className="text-sm text-stone-500 mb-3">수업교체 도우미의 &lsquo;교체 불가 시간&rsquo;은 뜻이 달라(교체만 막음) 여기로 가져오지 않습니다. 불가 칸·하루 최대는 묶음까지 합친 값입니다.</p>
         <table className="w-full text-sm">
-          <thead><tr className="text-stone-600 border-b border-stone-200"><th className="text-left py-1.5">교사</th><th className="text-left">불가 칸</th><th className="text-left">하루 최대</th><th className="text-left">묶음</th><th /></tr></thead>
+          <thead><tr className="text-stone-600 border-b border-stone-200"><th className="text-left py-1.5">교사</th><th className="text-left">불가 칸</th><th className="text-left">하루 최대</th><th className="text-left">연강</th><th className="text-left">묶음</th><th /></tr></thead>
           <tbody>
             {withLimits.map((x) => (
               <tr key={x} className="border-b border-stone-100">
                 <td className="py-1.5"><button className="text-amber-700 hover:underline" onClick={() => setWho(x)}>{x}</button></td>
                 <td className="text-stone-600">{limitOf(state, x)?.blocked.length ?? 0}칸</td>
                 <td>{limitOf(state, x)?.maxPerDay ?? "—"}</td>
+                <td className="text-stone-600">{limitOf(state, x)?.runsOk ? "원칙 제외" : ""}</td>
                 <td className="text-violet-800">{groups.filter((g) => g.members.includes(x)).map((g) => g.name).join(", ")}</td>
                 <td className="text-right">
                   {state.limits[x] && (
@@ -1089,6 +1094,134 @@ function GroupCard({ api }: { api: WeeklyApi }) {
             />
             시간
           </label>
+          <RunsOkBox on={!!g.runsOk} set={(v) => setG((x) => ({ ...x, runsOk: v || undefined }))} group />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** ④ '연강 원칙에서 빼기' 체크: 일부러 몇 칸에 몰아 둔 교사는 3시간 이상 연속을 원칙 어긋남으로 세지 않음 */
+function RunsOkBox({ on, set, viaGroup, group }: { on: boolean; set: (v: boolean) => void; viaGroup?: boolean; group?: boolean }) {
+  return (
+    <label className="flex items-center gap-2 mt-2 text-sm text-stone-700" title="6단계 원칙 '교사 3시간 이상 연속 금지'를 이 교사에게는 세지 않습니다">
+      <input type="checkbox" checked={on || !!viaGroup} disabled={viaGroup} onChange={(e) => set(e.target.checked)} />
+      연강 원칙에서 빼기{group ? "(묶음 교사 모두)" : ""}
+      <span className="text-xs text-stone-500">— 일부러 몰아 둔 시간이라 3시간 이상 연속을 원칙 어긋남으로 세지 않음{viaGroup ? " (묶음에서 켬)" : ""}</span>
+    </label>
+  );
+}
+
+/** ④ 교과 같은 시간 중복 금지: 같은 시간에 함께 수업하면 안 되는 교과·과목을 묶고, 같은 시간에 최대 몇 반까지 겹쳐도 되는지 정함
+ *  (예: 운동장 하나를 쓰는 체육 → 2반까지, 실험실 하나를 쓰는 과학 실험 → 1반 = 겹침 금지) */
+function SameTimeCard({ api }: { api: WeeklyApi }) {
+  const { state, update, units } = api;
+  const groups = state.sameTime ?? [];
+  const [pid, setPid] = useState("");
+  const [newName, setNewName] = useState("");
+  const p = groups.find((x) => x.id === pid) ?? groups[0];
+  const setP = (fn: (x: SameTimeLimit) => SameTimeLimit) => p && update((s) => ({ ...s, sameTime: (s.sameTime ?? []).map((x) => (x.id === p.id ? fn(x) : x)) }));
+
+  // 이번 학기 과목(공강 빼고) → 주당 시간(반 수업 1시간·선택 타임 칸 1시간씩), 교과(군) → 과목들
+  const hoursOf = new Map<string, number>();
+  const byCat = new Map<string, Set<string>>();
+  for (const u of units) {
+    if (u.kind === "공강") continue;
+    const k = sameTimeKey(u.grade, u.subject);
+    hoursOf.set(k, (hoursOf.get(k) ?? 0) + u.hours);
+    if (u.category) byCat.set(u.category, (byCat.get(u.category) ?? new Set()).add(k));
+  }
+  const keys = [...new Set([...hoursOf.keys(), ...(p?.subjects ?? [])])];
+  const byGrade = ([1, 2, 3] as Grade[]).map((g) => ({ g, ks: keys.filter((k) => k.startsWith(`${g}|`)) })).filter((x) => x.ks.length);
+  const total = (p?.subjects ?? []).reduce((a, k) => a + (hoursOf.get(k) ?? 0), 0);
+  const toggle = (ks: string[], on: boolean) => setP((x) => ({ ...x, subjects: on ? x.subjects.filter((y) => !ks.includes(y)) : [...new Set([...x.subjects, ...ks])] }));
+
+  return (
+    <div className={card}>
+      <h3 className="font-bold text-stone-800 mb-1">교과 같은 시간 중복 금지</h3>
+      <p className="text-xs text-stone-500 mb-3 max-w-md">
+        같은 시간에 함께 수업하면 안 되는 교과를 묶고, 같은 시간에 최대 몇 반까지 겹쳐도 되는지 정합니다. 예: 운동장이 하나인 체육은 2반까지, 실험실이 하나인 과학 실험은 1반(겹침 금지). 묶음에 든 과목 수업은 한 칸에 그 수를 넘지 않게 배치합니다(선택과목은 칸 하나를 한 반으로 셈).
+      </p>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        {groups.length > 0 && (
+          <select value={p?.id ?? ""} onChange={(e) => setPid(e.target.value)} className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm bg-white">
+            {groups.map((x) => <option key={x.id} value={x.id}>{x.name} (같은 시간 {x.cap}반까지, 과목 {x.subjects.length}개)</option>)}
+          </select>
+        )}
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="새 묶음 이름(예: 체육)" className="px-3 py-1.5 border border-stone-300 rounded-lg text-sm w-40" />
+        <button
+          className="px-3 py-1.5 rounded-lg text-sm bg-stone-100 hover:bg-stone-200 border border-stone-300"
+          onClick={() => {
+            const n = newName.trim();
+            if (!n) return;
+            const id = `${Date.now()}`;
+            update((s) => ({ ...s, sameTime: [...(s.sameTime ?? []), { id, name: n, cap: 1, subjects: [], must: true }] }));
+            setPid(id);
+            setNewName("");
+          }}
+        >추가</button>
+        {p && (
+          <button
+            className="text-xs text-stone-500 hover:text-rose-700"
+            onClick={() => window.confirm(`'${p.name}' 중복 금지 묶음을 지울까요?`) && update((s) => ({ ...s, sameTime: (s.sameTime ?? []).filter((x) => x.id !== p.id) }))}
+          >이 묶음 지우기</button>
+        )}
+      </div>
+      {p && (
+        <>
+          <div className="flex flex-wrap items-center gap-3 mb-3 text-sm text-stone-700">
+            <label className="flex items-center gap-1.5">이름 <input value={p.name} onChange={(e) => setP((x) => ({ ...x, name: e.target.value }))} className="px-2 py-1 border border-stone-300 rounded-lg w-28" /></label>
+            <label className="flex items-center gap-1.5">
+              같은 시간에 최대
+              <input type="number" min={1} max={20} className={numBox} value={p.cap} onChange={(e) => setP((x) => ({ ...x, cap: Math.max(1, Math.floor(Number(e.target.value)) || 1) }))} />
+              반까지 {p.cap === 1 && <span className="text-xs text-stone-500">(겹침 금지)</span>}
+            </label>
+            <span className="flex items-center gap-1">
+              <button className={chip(p.must)} onClick={() => setP((x) => ({ ...x, must: true }))} title="넘으면 위반으로 셈">반드시 지킴</button>
+              <button className={chip(!p.must)} onClick={() => setP((x) => ({ ...x, must: false }))} title="넘으면 원칙 점수로 셈(중요도 높음)">되도록</button>
+            </span>
+          </div>
+          <p className="text-xs text-stone-500 mb-1.5">
+            묶음 과목 {p.subjects.length}개{total > 0 && <> · {api.sem}학기 주 {total}시간</>}
+          </p>
+          {byCat.size > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 mb-2 max-w-xl">
+              <span className="text-xs font-semibold text-stone-500 w-16">교과로</span>
+              {[...byCat].map(([cat, set]) => {
+                const ks = [...set];
+                const n = ks.filter((k) => p.subjects.includes(k)).length;
+                const on = n === ks.length;
+                return (
+                  <button
+                    key={cat}
+                    onClick={() => toggle(ks, on)}
+                    className={`px-2.5 py-0.5 rounded-full text-xs border ${on ? "bg-teal-600 text-white border-teal-600" : n ? "bg-teal-50 text-teal-800 border-teal-400" : "bg-white text-stone-600 border-stone-300 hover:bg-teal-50"}`}
+                    title={`${cat} 과목 ${ks.length}개(${ks.map((k) => k.replace("|", "학년 ")).join(", ")}) — 눌러서 모두 넣고 뺍니다`}
+                  >{cat}{n > 0 && !on && ` ${n}/${ks.length}`}</button>
+                );
+              })}
+            </div>
+          )}
+          <p className="text-xs text-stone-500 mb-1.5">과목 따로 고르기 — 눌러서 넣고 뺍니다.</p>
+          <div className="space-y-1.5 max-w-xl">
+            {byGrade.map(({ g, ks }) => (
+              <div key={g} className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-stone-500 w-16">{g}학년</span>
+                {ks.map((k) => {
+                  const on = p.subjects.includes(k);
+                  const h = hoursOf.get(k);
+                  return (
+                    <button
+                      key={k}
+                      onClick={() => toggle([k], on)}
+                      className={`px-2 py-0.5 rounded-full text-xs border ${on ? "bg-teal-600 text-white border-teal-600" : "bg-white text-stone-600 border-stone-300 hover:bg-teal-50"} ${h ? "" : "opacity-60"}`}
+                      title={h ? `${api.sem}학기 주 ${h}시간` : `${api.sem}학기에는 이 과목 수업이 없습니다`}
+                    >{k.slice(2)}</button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
         </>
       )}
     </div>

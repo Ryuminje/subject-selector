@@ -69,6 +69,7 @@ export interface FixedSpec {
 export interface TeacherLimit {
   blocked: string[]; // 수업 불가 칸
   maxPerDay?: number;
+  runsOk?: boolean; // 일부러 몰아 둔 교사: '교사 3시간 이상 연속 금지' 원칙을 세지 않음
 }
 
 /** 교사 묶음(부장교사 등): 든 교사 모두에게 같은 제한을 더함. 교사 제한에 옮겨 적지 않고 계산할 때마다 limitOf로 합침 */
@@ -81,6 +82,19 @@ export interface LimitGroup extends TeacherLimit {
 
 export type NoteChoice = "role" | "group" | "both";
 
+/** 교과 같은 시간 중복 금지(운동장을 같이 쓰는 체육, 같은 특별실을 쓰는 과목 등): 한 칸에 묶음 과목 수업이 cap개를 넘지 않게.
+ *  반 수업 1시간 = 1, 선택 타임은 칸(교실) 하나 = 1 */
+export interface SameTimeLimit {
+  id: string;
+  name: string;
+  cap: number; // 같은 시간에 열 수 있는 반(수업) 수
+  subjects: string[]; // `${학년}|${과목}` — 묶음에 든 과목
+  must: boolean; // true = 반드시 지킴(어기면 위반), false = 되도록(원칙 점수)
+}
+export const sameTimeKey = (grade: Grade, subject: string) => `${grade}|${subject}`;
+/** "되도록" 묶음을 넘긴 수업 1개의 원칙 점수(원칙 중요도 최대와 같음) */
+export const SAME_TIME_WEIGHT = 3;
+
 /** 교사 한 명의 실제 제한 = 자기 제한 + 든 묶음들(불가 칸은 합침, 하루 최대는 가장 작은 값) */
 export function limitOf(st: Pick<WeeklyYearState, "limits" | "limitGroups">, t: string): TeacherLimit | undefined {
   const own = st.limits[t];
@@ -88,7 +102,7 @@ export function limitOf(st: Pick<WeeklyYearState, "limits" | "limitGroups">, t: 
   if (!gs.length) return own;
   const all: TeacherLimit[] = own ? [own, ...gs] : gs;
   const maxes = all.flatMap((l) => (l.maxPerDay ? [l.maxPerDay] : []));
-  return { blocked: [...new Set(all.flatMap((l) => l.blocked))], ...(maxes.length ? { maxPerDay: Math.min(...maxes) } : {}) };
+  return { blocked: [...new Set(all.flatMap((l) => l.blocked))], ...(maxes.length ? { maxPerDay: Math.min(...maxes) } : {}), ...(all.some((l) => l.runsOk) ? { runsOk: true } : {}) };
 }
 
 export type PrincipleKey = "noTriple" | "teacherMaxDay" | "teacherClassOnce" | "classSubjectOnce" | "timeOnce" | "amPm" | "noClump";
@@ -111,6 +125,7 @@ export interface WeeklyYearState {
   abbr: Record<string, string>; // 과목(또는 창체 이름) → 두 줄 시간표 칸에 적을 줄임말. 없으면 lib/export.ts shortName 기본값
   limits: Record<string, TeacherLimit>;
   limitGroups?: LimitGroup[]; // 옛 저장 파일엔 없음
+  sameTime?: SameTimeLimit[]; // ④ 교과 같은 시간 중복 금지. 옛 저장 파일엔 없음
   principles: Record<PrincipleKey, Principle>;
   /** 교차이수 짝 → 1학기에 짝의 첫 과목을 듣는 반 번호. 없으면 앞쪽 절반 */
   cross: Record<string, number[]>;
@@ -132,7 +147,7 @@ export interface WeeklyYearState {
 }
 
 /** 학기마다 따로 저장하는 항목 */
-export const SEM_FIELDS = ["frame", "classFixed", "fixedSubjects", "fixedSpec", "classFixedSpec", "limits", "limitGroups", "principles"] as const;
+export const SEM_FIELDS = ["frame", "classFixed", "fixedSubjects", "fixedSpec", "classFixedSpec", "limits", "limitGroups", "sameTime", "principles"] as const;
 export type SemSettings = Pick<WeeklyYearState, (typeof SEM_FIELDS)[number]>;
 export const pickSem = (y: WeeklyYearState) => Object.fromEntries(SEM_FIELDS.map((k) => [k, y[k]])) as SemSettings;
 /** 그 학기 설정을 위 항목에 펼친 상태 — 화면·계산은 이것만 봄 */

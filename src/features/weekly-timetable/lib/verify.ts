@@ -1,23 +1,24 @@
 // 배치 결과 검사기 — 계산기(solver.ts)와 따로 만든 코드로, 수업 목록과 결과 칸만 보고 다시 셉니다.
 // 계산기가 "위반 0"이라고 해도 이 검사기가 다르게 세면 계산기 쪽 버그입니다.
 
-import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, PRINCIPLES, specLabel, specOf, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
+import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, PRINCIPLES, sameTimeKey, specLabel, specOf, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
 import type { Issue } from "./units";
 
 export interface VerifyResult {
   hard: Issue[];
-  soft: Record<PrincipleKey, string[]>;
+  /** 원칙별 어긋남 + sameTime: "되도록" 중복 금지 묶음을 넘긴 칸 */
+  soft: Record<PrincipleKey | "sameTime", string[]>;
   /** 반 "1-3" → 칸 → 수업들(선택 타임은 "A타임" 한 줄, 그 안 구획 과목은 "·체육") */
   byClass: Record<string, Record<string, string[]>>;
   /** 교사 → 칸 → 수업들 */
   byTeacher: Record<string, Record<string, string[]>>;
 }
 
-type St = Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "fixedSubjects" | "assign" | "limits" | "limitGroups" | "principles">;
+type St = Pick<WeeklyYearState, "frame" | "classFixed" | "fixedSpec" | "classFixedSpec" | "fixedSubjects" | "assign" | "limits" | "limitGroups" | "sameTime" | "principles">;
 
 export function verify(units: Unit[], st: St, classes: Record<Grade, number>, slots: Record<string, string[]>, times: Record<string, string[]>): VerifyResult {
   const hard: Issue[] = [];
-  const soft = Object.fromEntries(PRINCIPLES.map((p) => [p.key, [] as string[]])) as Record<PrincipleKey, string[]>;
+  const soft = { ...Object.fromEntries(PRINCIPLES.map((p) => [p.key, [] as string[]])), sameTime: [] as string[] } as VerifyResult["soft"];
   const all = frameSlots(st.frame);
   const days = st.frame.days;
   const dayOf = (s: string) => days.find((d) => s.startsWith(d))!;
@@ -101,6 +102,22 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
     if (lim?.maxPerDay) for (const [d, n] of perDay) if (n > lim.maxPerDay) hard.push({ level: "불가", text: `${t} ${d}요일 ${n}시간 > 하루 최대 ${lim.maxPerDay}` });
   }
 
+  // 교과 같은 시간 중복 금지: 칸마다 묶음 과목이 놓인 시간 수(나누지 않은 선택 칸은 타임 시간마다 1)
+  for (const g of st.sameTime ?? []) {
+    const members = new Set(g.subjects);
+    const at = new Map<string, string[]>();
+    for (const u of units)
+      if (u.kind !== "공강" && members.has(sameTimeKey(u.grade, u.subject)))
+        for (const s of slots[u.key] ?? []) at.set(s, [...(at.get(s) ?? []), `${u.subject} ${u.target}`]);
+    for (const s of all) {
+      const v = at.get(s) ?? [];
+      if (v.length <= g.cap) continue;
+      const text = `'${g.name}' ${s}: ${v.length}반 > 같은 시간 ${g.cap}반까지 (${v.join(", ")})`;
+      if (g.must) hard.push({ level: "불가", text });
+      else soft.sameTime.push(text);
+    }
+  }
+
   // 원칙(켜진 것만). '반드시'로 켠 것은 원칙이 아니라 위반으로
   const on = (k: PrincipleKey) => st.principles[k]?.on;
   const must = (k: PrincipleKey, out: string[]) => {
@@ -126,7 +143,7 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
       });
     }
   };
-  if (on("noTriple")) for (const [t, m] of Object.entries(byTeacher)) longRuns(new Set(Object.keys(m)), t, soft.noTriple, !!st.principles.noTriple.breakLunch);
+  if (on("noTriple")) for (const [t, m] of Object.entries(byTeacher)) if (!limitOf(st, t)?.runsOk) longRuns(new Set(Object.keys(m)), t, soft.noTriple, !!st.principles.noTriple.breakLunch);
   if (on("teacherMaxDay")) {
     const n = st.principles.teacherMaxDay.n ?? 99;
     for (const [t, m] of Object.entries(byTeacher)) {

@@ -2,7 +2,7 @@
 // 후보마다 결과에 미리 적용해 독립 검사기(verify)로 다시 세어 새 위반·원칙 변화를 붙인다.
 // 수업 종류: L 반 수업 한 시간 / B 구획 수업 한 시간(그 타임 안에서만) / T 학년 선택 타임 한 시간(학년 전체가 같이 움직임).
 
-import { PRINCIPLES, frameSlots, type Grade, type Placement, type PrincipleKey, type Unit } from "../types";
+import { PRINCIPLES, SAME_TIME_WEIGHT, frameSlots, type Grade, type Placement, type PrincipleKey, type Unit } from "../types";
 import { verify } from "./verify";
 
 type St = Parameters<typeof verify>[1];
@@ -27,7 +27,7 @@ export interface Candidate {
   next: Res;
   changes: Change[];
   newHard: string[]; // 이 바꾸기로 새로 생기는 위반
-  soft: Partial<Record<PrincipleKey, number>>; // 원칙별 어긋남 수 변화(0 아닌 것만)
+  soft: Partial<Record<PrincipleKey | "sameTime", number>>; // 원칙별(+중복 금지) 어긋남 수 변화(0 아닌 것만)
   softDelta: number; // 중요도를 곱한 합(음수 = 좋아짐)
 }
 
@@ -93,6 +93,11 @@ export function candidates(units: Unit[], st: St, classes: Record<Grade, number>
         soft[pr.key] = d;
         softDelta += d * (st.principles[pr.key]?.weight ?? 1);
       }
+    }
+    const dq = v.soft.sameTime.length - base.soft.sameTime.length;
+    if (dq) {
+      soft.sameTime = dq;
+      softDelta += dq * SAME_TIME_WEIGHT;
     }
     out.push({
       to,

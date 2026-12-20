@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import type { DesignatedSubject, SelectedSubjectHours } from "../../../types";
 import type { SemesterSettings } from "../../time-allocation/types";
-import { applyFixed, buildUnits, makeExtras, parseCustomTime, parseShares, precheck, sortForAssign, splitUnits, teacherLoads, wholeGradeElectives } from "./units";
+import { applyFixed, buildUnits, makeExtras, parseCustomTime, parseShares, precheck, sameTimeCheck, sortForAssign, splitUnits, teacherLoads, wholeGradeElectives } from "./units";
 import { solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
@@ -14,7 +14,7 @@ import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
 import { parseClassInfo } from "../../schedule-helper/lib/utils";
 import type { Unit } from "../types";
-import { GONGGANG, defaultYearState, fixedAllows, forSem, limitOf, withSem, notClassVisit, parseSlots, withDefaults, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type WeeklyYearState } from "../types";
+import { GONGGANG, defaultYearState, fixedAllows, forSem, frameSlots, limitOf, withSem, notClassVisit, parseSlots, withDefaults, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type WeeklyYearState } from "../types";
 
 const d = (subject: string, cat: string, sem1: number, sem2: number, splitWith?: string[]): DesignatedSubject =>
   ({ subject, category: "기초" as DesignatedSubject["category"], detailedCategory: cat, sem1, sem2, ...(splitWith ? { isSplit: true, splitWith } : {}) });
@@ -548,6 +548,17 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   // 점심에서 끊기
   const sl = { ...st, principles: { ...st.principles, noTriple: { ...st.principles.noTriple, breakLunch: true } } };
   assert.equal(verify(us, sl, cls, slots, {}).soft.noTriple.length, 0);
+  // 일부러 몰아 둔 교사(연강 원칙에서 빼기): 교사 제한이든 묶음이든 연속을 세지 않음, 다른 교사는 그대로
+  assert.equal(verify(us, { ...st, limits: { 을: { blocked: [], runsOk: true } } }, cls, slots, {}).soft.noTriple.length, 0);
+  assert.equal(verify(us, { ...st, limitGroups: [{ id: "g", name: "몰기", members: ["을"], blocked: [], runsOk: true }] }, cls, slots, {}).soft.noTriple.length, 0);
+  assert.equal(verify(us, { ...st, limits: { 갑: { blocked: [], runsOk: true } } }, cls, slots, {}).soft.noTriple.length, 1);
+  // 계산기도: 월4~월6에 묶인 을 수학 3시간 — 빼면 원칙 점수가 연강 중요도만큼 줄어듦
+  const only = [us[2]];
+  const lock = { blocked: frameSlots(st.frame).filter((x) => !["월4", "월5", "월6"].includes(x)) };
+  const withRun = solve({ units: only, st: { ...st, limits: { 을: lock } }, classes: cls, seed: 1, iterations: 2000 });
+  const noRun = solve({ units: only, st: { ...st, limits: { 을: { ...lock, runsOk: true } } }, classes: cls, seed: 1, iterations: 2000 });
+  assert.equal(withRun.hard, 0);
+  assert.equal(withRun.soft - noRun.soft, st.principles.noTriple.weight);
   // 반드시: 위반으로
   const sm = { ...st, principles: { ...st.principles, classSubjectOnce: { on: true, weight: 2 as const, must: true } } };
   const vm = verify(us, sm, cls, slots, {});
@@ -768,6 +779,84 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   // 저장 파일에 없던 새 원칙도 학기 설정에 채워짐
   const y3 = withDefaults({ ...y2, bySem: { ...y2.bySem, 1: { ...y2.bySem![1]!, principles: {} as WeeklyYearState["principles"] } } });
   assert.equal(forSem(y3, 1).principles.noTriple.on, true);
+}
+
+// ④ 교과 같은 시간 중복 금지: 타임 칸·구획·전체 시간으로 피할 수 없는 경우만 알림
+{
+  const sf: WeeklyYearState = { ...defaultYearState(), frame: { days: ["월", "화"], periods: { 월: 3, 화: 3 }, fixed: [], lunchAfter: 2 } };
+  const mk = (grade: Grade, kind: Unit["kind"], subject: string, target: string, extra: Partial<Unit>): Unit => ({ key: `${grade}|1|${subject}|${target}`, grade, sem: 1, kind, subject, category: "", target, hours: 2, ...extra });
+  const us = [
+    mk(3, "선택", "화학실험", "A·3-1", { time: "A", col: "3-1", hours: 3 }),
+    mk(3, "선택", "물리실험", "A·3-2", { time: "A", col: "3-2", hours: 3 }),
+    mk(2, "구획", "체육", "2-1", { cls: 1, band: "B" }),
+    mk(2, "구획", "체육", "2-2", { cls: 2, band: "B" }),
+    mk(2, "선택", "문학", "B·2-1", { time: "B", col: "2-1", hours: 3 }),
+    mk(1, "지정", "체육1", "1-1", { cls: 1, hours: 3 }),
+  ];
+  const run = (sameTime: WeeklyYearState["sameTime"]) => sameTimeCheck(us, { ...sf, sameTime }).map((i) => `${i.level} ${i.text}`);
+  const lab = (cap: number, must = true) => [{ id: "a", name: "과학실", cap, must, subjects: ["3|화학실험", "3|물리실험"] }];
+  assert.ok(run(lab(1)).some((t) => t.startsWith("불가") && t.includes("A타임에 화학실험·물리실험 칸 2개가 같은 시간")), run(lab(1)).join("\n"));
+  assert.ok(run(lab(1, false)).some((t) => t.startsWith("원칙")));
+  assert.deepEqual(run(lab(2)).filter((t) => !t.startsWith("정보")), []);
+  // 구획: 2반 × 2시간 = 4시간 > 1반 × B타임 3시간 → 불가, 2반까지면 됨
+  const pe = (cap: number) => [{ id: "b", name: "운동장", cap, must: true, subjects: ["2|체육", "1|체육1"] }];
+  assert.ok(run(pe(1)).some((t) => t.includes("B타임 구획 체육 2반 4시간 > 1반 × 3시간")), run(pe(1)).join("\n"));
+  assert.ok(run(pe(1)).some((t) => t.includes("주 7시간 > 1반 × 칸 6개")));
+  assert.deepEqual(run(pe(2)).filter((t) => !t.startsWith("정보")), []);
+  // 이 학기에 묶음 과목이 없으면 정보만
+  assert.deepEqual(run([{ id: "c", name: "미술실", cap: 1, must: true, subjects: ["1|미술"] }]), ["정보 1학기 '미술실'(같은 시간 1반까지): 이 학기에 묶음 과목 수업이 없음"]);
+}
+
+// ⑦ 계산이 중복 금지를 지킴: 1학년 3반 체육 2시간씩(6시간)을 칸 6개에 1반씩, 2학년 실험은 3학년 A타임(과학실) 시간을 피함
+{
+  const sf: WeeklyYearState = { ...defaultYearState(), frame: { days: ["월", "화"], periods: { 월: 3, 화: 3 }, fixed: [], lunchAfter: 2 } };
+  const mk = (grade: Grade, kind: Unit["kind"], subject: string, target: string, extra: Partial<Unit>): Unit => ({ key: `${grade}|1|${subject}|${target}`, grade, sem: 1, kind, subject, category: "", target, hours: 2, ...extra });
+  const us: Unit[] = [1, 2, 3].flatMap((k) => [mk(1, "지정", "체육1", `1-${k}`, { cls: k }), mk(1, "지정", "국어", `1-${k}`, { cls: k, hours: 4 })]);
+  us.push(mk(2, "지정", "실험", "2-1", { cls: 1 }), mk(2, "지정", "수학", "2-1", { cls: 1, hours: 4 }), mk(3, "선택", "화학실험", "A·3-1", { time: "A", col: "3-1", hours: 3 }));
+  const assign = Object.fromEntries(us.map((u, i) => [u.key, `교사${i}`]));
+  const sameTime = [
+    { id: "pe", name: "체육", cap: 1, must: true, subjects: ["1|체육1"] },
+    { id: "lab", name: "과학실", cap: 1, must: true, subjects: ["2|실험", "3|화학실험"] },
+  ];
+  const cls = { 1: 3, 2: 1, 3: 0 } as Record<Grade, number>;
+  const out = solve({ units: us, st: { ...sf, assign, sameTime }, classes: cls, seed: 7, iterations: 50_000 });
+  assert.equal(out.hard, 0);
+  const pe = us.filter((u) => u.subject === "체육1").flatMap((u) => out.slots[u.key]);
+  assert.equal(new Set(pe).size, 6, pe.join());
+  const a = new Set(out.times["3|A"]);
+  assert.ok(out.slots["2|1|실험|2-1"].every((x) => !a.has(x)), `${out.slots["2|1|실험|2-1"]} / ${[...a]}`);
+  // 묶음이 없으면 체육이 겹쳐도 위반이 아님(같은 입력에서 묶음만 비용을 만든다)
+  const free = solve({ units: us, st: { ...sf, assign }, classes: cls, seed: 7, iterations: 50_000 });
+  assert.equal(free.hard, 0);
+  // 체육 3시간씩(9시간 > 칸 6개 × 1반): 반드시 → 위반 3, 되도록 → 위반 없이 원칙 점수 9(3점 × 3)
+  const us9 = us.map((u) => (u.subject === "체육1" ? { ...u, hours: 3 } : u.subject === "국어" ? { ...u, hours: 3 } : u));
+  assert.equal(solve({ units: us9, st: { ...sf, assign, sameTime }, classes: cls, seed: 7, iterations: 50_000 }).hard, 3);
+  const soft9 = solve({ units: us9, st: { ...sf, assign, sameTime: sameTime.map((x) => ({ ...x, must: false })) }, classes: cls, seed: 7, iterations: 50_000 });
+  assert.equal(soft9.hard, 0);
+  assert.ok(soft9.soft >= 9, String(soft9.soft));
+  // 2단계 담금질: 2단계(원칙 줄이기)에 들어간 뒤로 가장 좋은 배치의 위반은 0에서 늘지 않음
+  const phases: number[][] = [];
+  const two = solve({ units: us, st: { ...sf, assign, sameTime }, classes: cls, seed: 7, phase1: 50_000, iterations: 50_000 }, (p) => phases.push([p.phase, p.bestHard]));
+  assert.equal(two.hard, 0);
+  assert.ok(phases.some(([ph]) => ph === 2) && phases.every(([ph, h]) => ph === 1 || h === 0), JSON.stringify(phases.slice(0, 5)));
+  // 1단계에서 위반을 못 없애면(9시간 > 칸 6개) quitIfHard 로 2단계 없이 끝남
+  const quit: number[] = [];
+  const q9 = solve({ units: us9, st: { ...sf, assign, sameTime }, classes: cls, seed: 7, phase1: 20_000, iterations: 50_000, quitIfHard: true }, (p) => quit.push(p.phase));
+  assert.ok(q9.hard > 0 && !quit.includes(2), `${q9.hard} ${quit}`);
+  // 검사기(계산기와 따로 셈): 계산 결과는 위반 0, 체육 두 반을 한 칸에 몰면 위반·되도록이면 원칙
+  const sst = { ...sf, assign, sameTime };
+  assert.deepEqual(verify(us, sst, cls, out.slots, out.times).hard, []);
+  const k1 = "1|1|체육1|1-1", k2 = "1|1|체육1|1-2";
+  const piled = { ...out.slots, [k2]: [out.slots[k1][0], out.slots[k2][1]] };
+  const pv = verify(us, sst, cls, piled, out.times);
+  assert.ok(pv.hard.some((i) => i.text === `'체육' ${out.slots[k1][0]}: 2반 > 같은 시간 1반까지 (체육1 1-1, 체육1 1-2)`), pv.hard.map((i) => i.text).join("\n"));
+  const sv = verify(us, { ...sst, sameTime: sameTime.map((x) => ({ ...x, must: false })) }, cls, piled, out.times);
+  assert.ok(!sv.hard.some((i) => i.text.startsWith("'체육'")));
+  assert.equal(sv.soft.sameTime.length, 1);
+  // 손으로 바꾸기 후보도 검사기를 거쳐 중복 금지를 셈: 1-2 체육을 1-1 체육 칸으로 옮기는 후보는 새 위반
+  const c12 = candidates(us, sst, cls, { slots: out.slots, times: out.times }, { kind: "L", key: k2, slot: out.slots[k2][0] });
+  const into = c12.find((x) => x.to === out.slots[k1][0]);
+  assert.ok(into && into.newHard.some((t) => t.startsWith("'체육'")), JSON.stringify(into?.newHard));
 }
 
 console.log("selfcheck ok —", units.length, "units");

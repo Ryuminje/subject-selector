@@ -5,7 +5,7 @@ import type { DesignatedSubject, SelectedSubjectHours } from "../../../types";
 import { defaultSemesterSettings, semesterKeyOf, type SemesterSettings, type TimeAllocGradeState } from "../../time-allocation/types";
 import { bandList, computeFixedBands, totalTimes } from "../../time-allocation/lib/bands";
 import { timeLabel } from "../../time-allocation/lib/studentRows";
-import { GONGGANG, fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, specOf, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type Sem, type Unit, type WeeklyYearState } from "../types";
+import { GONGGANG, fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, sameTimeKey, specOf, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type Sem, type Unit, type WeeklyYearState } from "../types";
 
 export const norm = (s: string) => s.replace(/\s/g, "").replace(/\d+$/, "");
 
@@ -634,6 +634,7 @@ export function precheck(units: Unit[], st: WeeklyYearState, classes: Record<Gra
     }
 
   const order = { 불가: 0, 원칙: 1, 경고: 2, 정보: 3 };
+  issues.push(...sameTimeCheck(units, st));
   return issues.sort((a, b) => order[a.level] - order[b.level]);
 }
 
@@ -653,4 +654,60 @@ export function teacherOrder(units: Unit[], teacherOf: (u: Unit) => string) {
     return main ? catRank.get(main)! : 1e6;
   };
   return (a: string, b: string) => rankOf(a) - rankOf(b) || a.localeCompare(b, "ko", { numeric: true });
+}
+
+/** ④ 교과 같은 시간 중복 금지: 요일·교시를 어떻게 정해도 묶음 과목이 같은 시간에 cap개를 넘는 경우(필요조건).
+ *  선택 타임의 칸들은 학년 전체가 함께 듣고, 구획은 그 타임 안에서만 돌므로 계산이 피할 수 없다 */
+export function sameTimeCheck(units: Unit[], st: Pick<WeeklyYearState, "frame" | "sameTime">): Issue[] {
+  const issues: Issue[] = [];
+  const slots = frameSlots(st.frame).length;
+  for (const g of st.sameTime ?? []) {
+    const members = new Set(g.subjects);
+    const level = g.must ? "불가" : "원칙";
+    const fix = "요일·교시로는 피할 수 없음 — 타임 배정·선택과목 변경 탭에서 칸을 고치거나 같은 시간 허용 반 수를 늘리세요";
+    for (const sem of [...new Set(units.map((u) => u.sem))].sort()) {
+      const us = units.filter((u) => u.sem === sem && u.kind !== "공강" && members.has(sameTimeKey(u.grade, u.subject)));
+      const head = `${sem}학기 '${g.name}'(같은 시간 ${g.cap}반까지)`;
+      if (!us.length) {
+        if (g.subjects.length) issues.push({ level: "정보", text: `${head}: 이 학기에 묶음 과목 수업이 없음` });
+        continue;
+      }
+      let bad = false;
+      // 타임 길이(같은 학년·타임의 가장 긴 것)
+      const th = new Map<string, number>();
+      for (const u of units) if (u.sem === sem && u.time) th.set(`${u.grade}|${u.time}`, Math.max(th.get(`${u.grade}|${u.time}`) ?? 0, u.timeHours ?? u.hours));
+      // 1) 선택 타임: 시간 번호가 정해진 칸(나누지 않은 칸 = 모든 시간)은 그 시간에 함께, 번호 없는 분담 조각은 타임 안 어딘가
+      const byTime = new Map<string, Unit[]>();
+      for (const u of us) if (u.time) byTime.set(`${u.grade}|${u.time}`, [...(byTime.get(`${u.grade}|${u.time}`) ?? []), u]);
+      for (const [k, list] of byTime) {
+        const H = th.get(k) ?? 0;
+        const at = Array.from({ length: H }, () => 0);
+        let loose = 0;
+        for (const u of list) {
+          if (!u.partial) at.forEach((_, i) => at[i]++);
+          else if (u.hourIdx?.length) u.hourIdx.forEach((i) => i < H && at[i]++);
+          else loose += u.hours;
+        }
+        const [grade, T] = k.split("|");
+        const names = [...new Set(list.map((u) => u.subject))].join("·");
+        const peak = Math.max(0, ...at);
+        if (peak > g.cap) { bad = true; issues.push({ level, text: `${head}: ${grade}학년 ${T}타임에 ${names} 칸 ${peak}개가 같은 시간 — ${fix}` }); }
+        else if (at.reduce((a, b) => a + b, 0) + loose > g.cap * H) { bad = true; issues.push({ level, text: `${head}: ${grade}학년 ${T}타임(${H}시간)에 ${names} ${at.reduce((a, b) => a + b, 0) + loose}시간 > ${g.cap}반 × ${H}시간 — ${fix}` }); }
+      }
+      // 2) 구획: 반마다 정해진 타임 안에서만 돔
+      const byBand = new Map<string, Unit[]>();
+      for (const u of us) if (u.band && u.cls) byBand.set(`${u.grade}|${u.band}`, [...(byBand.get(`${u.grade}|${u.band}`) ?? []), u]);
+      for (const [k, list] of byBand) {
+        const H = th.get(k) ?? 0;
+        const total = list.reduce((a, u) => a + u.hours, 0);
+        const [grade, T] = k.split("|");
+        if (H && total > g.cap * H) { bad = true; issues.push({ level, text: `${head}: ${grade}학년 ${T}타임 구획 ${[...new Set(list.map((u) => u.subject))].join("·")} ${new Set(list.map((u) => u.cls)).size}반 ${total}시간 > ${g.cap}반 × ${H}시간 — ${fix}` }); }
+      }
+      // 3) 전체: 주당 묶음 수업 시간 vs 같은 시간 cap반 × 칸 수
+      const total = us.reduce((a, u) => a + u.hours, 0);
+      if (total > g.cap * slots) { bad = true; issues.push({ level, text: `${head}: 주 ${total}시간 > ${g.cap}반 × 칸 ${slots}개 — 같은 시간 허용 반 수를 늘리거나 묶음을 나누세요` }); }
+      if (!bad) issues.push({ level: "정보", text: `${head}: 주 ${total}시간(칸 ${slots}개 × ${g.cap}반 = ${g.cap * slots}까지)` });
+    }
+  }
+  return issues;
 }

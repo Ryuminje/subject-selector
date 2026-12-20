@@ -24,8 +24,9 @@ const CAND_ROW = {
   amber: "bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100",
   rose: "bg-rose-50 border-rose-300 text-rose-900 hover:bg-rose-100",
 };
-/** 한 번 시도의 계산 횟수(예전 '꼼꼼히') */
-const ITER = 3_000_000;
+/** 한 번 시도의 계산 횟수: 1단계(위반 고치기) 최대·2단계(원칙 줄이기). 2026-12-20 실제 자료로 고름(사용자: 시간보다 원칙 줄이기 우선) */
+const PHASE1 = 4_000_000;
+const PHASE2 = 10_000_000;
 /** 최대 몇 번 시도할지(사용자 지시 2026-12-18: 연속 5번 안 나아지면 멈추던 것을 999번까지). 중지로 언제든 멈춤 */
 const MAX_TRIES = 999;
 type Score = { hard: number; soft: number };
@@ -34,19 +35,21 @@ type Loop = { attempt: number; best: (Score & { attempt: number }) | null; lastM
 
 /** 반복 계산 중 진행 창: 몇 번째 시도·이번 시도 진행·지금까지 가장 좋은 결과·중지 */
 function SolveDialog({ loop, prog, onStop }: { loop: Loop; prog: SolveProgress | null; onStop: () => void }) {
-  const pct = prog ? Math.min(100, Math.round((prog.iter / ITER) * 100)) : 0;
+  const pct = prog ? Math.min(100, Math.round((prog.iter / prog.span) * 100)) : 0;
   return (
     <div className="fixed inset-0 z-50 bg-stone-900/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="배치 계산 진행">
       <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 w-full max-w-md p-6">
         <h3 className="font-bold text-stone-800 text-lg mb-1">배치 계산 중 — {loop.attempt}/{MAX_TRIES}회째 시도</h3>
         <p className="text-xs text-stone-500 mb-4">
-          꼼꼼히 계산을 출발점을 바꿔 가며 되풀이합니다. {MAX_TRIES}번을 다 하거나 위반·원칙 어긋남이 0건이면 멈춥니다. 중간에 멈추려면 아래 중지를 누르세요.
+          한 번 시도는 1단계(반드시 지킬 것 위반을 0건으로) → 2단계(위반 0건을 지키며 원칙 어긋남 줄이기)입니다. 출발점을 바꿔 가며 되풀이하고, {MAX_TRIES}번을 다 하거나 위반·원칙 어긋남이 0건이면 멈춥니다. 이미 위반 0건 결과가 있으면 1단계에서 위반을 못 없앤 시도는 바로 버립니다. 중간에 멈추려면 아래 중지를 누르세요.
           {loop.lastMs > 0 && <> 지난 시도 {Math.round(loop.lastMs / 1000)}초.</>}
         </p>
         <div className="h-2 bg-stone-100 rounded-full overflow-hidden">
           <div className="h-full bg-violet-500 transition-all" style={{ width: `${pct}%` }} />
         </div>
-        <p className="text-sm text-stone-600 mt-1 mb-4">이번 시도 {pct}%{prog && <> · 이번 시도에서 가장 좋은 배치의 위반 {prog.bestHard}건(계산기 기준)</>}</p>
+        <p className="text-sm text-stone-600 mt-1 mb-4">
+          이번 시도 {prog?.phase === 2 ? "2단계(원칙 줄이기)" : "1단계(위반 고치기)"} {pct}%{prog && <> · 이번 시도에서 가장 좋은 배치의 위반 {prog.bestHard}건(계산기 기준)</>}
+        </p>
         <div className={`rounded-xl border px-4 py-3 mb-2 ${loop.best ? (loop.best.hard ? "bg-rose-50 border-rose-200" : "bg-emerald-50 border-emerald-200") : "bg-stone-50 border-stone-200"}`}>
           <p className="text-xs text-stone-500 mb-1">지금까지 가장 좋은 결과{loop.best && ` (${loop.best.attempt ? `${loop.best.attempt}회째` : "기존 결과"}, 검사기 기준)`}</p>
           {loop.best ? (
@@ -120,7 +123,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     setProg(null);
     setNote(msg);
   };
-  // 꼼꼼히 계산을 출발점을 바꿔 가며 되풀이. 끝날 때마다 검사기로 세어 더 나으면(위반 적은 것 → 원칙 어긋남 적은 것) 바로 저장하므로
+  // 2단계 계산(위반 고치기 → 원칙 줄이기)을 출발점을 바꿔 가며 되풀이. 위반 0 결과가 이미 있으면 1단계에서 위반을 못 없앤 시도는 바로 버림(quitIfHard). 끝날 때마다 검사기로 세어 더 나으면(위반 적은 것 → 원칙 어긋남 적은 것) 바로 저장하므로
   // 중지하면 끝난 시도 중 가장 좋은 결과가 남음. 위반·어긋남 0이거나 MAX_TRIES번을 다 하면 멈춤.
   // 기존 결과(입력이 그대로일 때만)가 처음 기준 — 그보다 나은 시도가 없으면 기존 결과·손으로 바꾼 기록이 그대로 남음
   const run = () => {
@@ -128,16 +131,16 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     if (res?.edits?.length && !window.confirm(`${keep ? "더 나은 결과가 나오면 " : ""}손으로 바꾼 ${res.edits.length}건이 사라집니다. 다시 계산할까요?`)) return;
     setPicked(null);
     setNote("");
-    const base = { units: semUnits, st: state, classes, iterations: ITER };
+    const base = { units: semUnits, st: state, classes, phase1: PHASE1, iterations: PHASE2 };
     const start = res?.seed ?? 0; // 다시 누르면 다른 출발점
     const L: Loop = { attempt: 0, best: keep, lastMs: 0, stopped: false };
     loopRef.current = L;
     const next = () => {
       L.attempt++;
       setLoop({ ...L });
-      setProg({ iter: 0, total: 0, best: 0, bestHard: 0 });
+      setProg({ phase: 1, iter: 0, span: PHASE1, total: 0, best: 0, bestHard: 0 });
       const seed = start + L.attempt;
-      solveOnce({ ...base, seed }, (out) => {
+      solveOnce({ ...base, seed, quitIfHard: L.best?.hard === 0 }, (out) => {
         if (L.stopped) return;
         const v = verify(base.units, base.st, base.classes, out.slots, out.times);
         const sc = { hard: v.hard.length, soft: Object.values(v.soft).reduce((a, x) => a + x.length, 0) };
@@ -218,7 +221,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
   const candAt: Record<string, Candidate> = Object.fromEntries([...shown].reverse().map((c) => [c.to, c])); // 칸마다 가장 좋은 후보
   const tone = (c: Candidate) => (c.newHard.length ? "rose" : c.softDelta > 0 ? "amber" : "emerald");
   const softText = (c: Candidate) =>
-    PRINCIPLES.filter((p) => c.soft[p.key]).map((p) => `${p.label} ${c.soft[p.key]! > 0 ? "+" : ""}${c.soft[p.key]}`).join(" · ");
+    [...PRINCIPLES, { key: "sameTime" as const, label: "교과 중복 금지" }].filter((p) => c.soft[p.key]).map((p) => `${p.label} ${c.soft[p.key]! > 0 ? "+" : ""}${c.soft[p.key]}`).join(" · ");
   const apply = (c: Candidate) => {
     if (!res || !picked) return;
     setUndo((u) => [...u, { sem, res }]);
@@ -244,7 +247,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
           <button onClick={run} disabled={!semUnits.length || !!loop} className="flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-sm font-medium rounded-xl shadow">
             <Play className="w-4 h-4" />{res ? "다시 계산(다른 출발점)" : "배치 계산"}
           </button>
-          <span className="text-sm text-stone-500 ml-2">{sem}학기 수업 {semUnits.length}개 · 꼼꼼히 계산을 출발점을 바꿔 최대 {MAX_TRIES}번 되풀이합니다(중지하면 그때까지 가장 좋은 결과)</span>
+          <span className="text-sm text-stone-500 ml-2">{sem}학기 수업 {semUnits.length}개 · 위반을 0건으로 만든 뒤 원칙 어긋남을 줄이는 계산을 출발점을 바꿔 최대 {MAX_TRIES}번 되풀이합니다(한 번에 몇 분 걸릴 수 있음, 중지하면 그때까지 가장 좋은 결과)</span>
         </div>
         {note && !loop && <p className="mt-3 text-sm border rounded-lg px-3 py-1.5 bg-violet-50 border-violet-200 text-violet-900">{note}</p>}
         {loop && <SolveDialog loop={loop} prog={prog} onStop={stop} />}
@@ -273,7 +276,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
             )}
             {checked.hard.length > 0 && <p className="text-xs text-stone-500 mb-3">⑤ 시수·점검에 &lsquo;불가&rsquo;가 남아 있으면 계산으로는 0이 될 수 없습니다. 그것부터 고친 뒤 다시 계산하세요.</p>}
             <div className="space-y-1">
-              {PRINCIPLES.filter((p) => state.principles[p.key]?.on && !state.principles[p.key].must).map((p) => (
+              {[...PRINCIPLES.filter((p) => state.principles[p.key]?.on && !state.principles[p.key].must), ...((state.sameTime ?? []).some((g) => !g.must) ? [{ key: "sameTime" as const, label: "교과 같은 시간 중복 금지(되도록)" }] : [])].map((p) => (
                 <details key={p.key} className="text-sm">
                   <summary className="cursor-pointer text-stone-700">{p.label} <b className={checked.soft[p.key].length ? "text-amber-700" : "text-emerald-700"}>{checked.soft[p.key].length}</b></summary>
                   <ul className="ml-4 mt-1 text-stone-600 max-h-40 overflow-y-auto">{checked.soft[p.key].map((t, k) => <li key={k}>{t}</li>)}</ul>
