@@ -4,7 +4,7 @@ import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import { Fragment, useMemo, useState } from "react";
 import { Users, Download } from "lucide-react";
 import { ChangeGradeLabel } from "../../year-data/components/ChangeGradeLabel";
-import type { StudentTimeData } from "../../../types";
+import type { StudentTimeData, SubjectStat } from "../../../types";
 import type { ChangeGradeKey, TimetableData, GradeStringArrays } from "../types";
 import { sameSubject } from "../lib/subjectMatch";
 import { splitIntoColumns } from "../lib/sectionSplit";
@@ -13,7 +13,9 @@ import { RosterViewControls } from "./RosterViewControls";
 import { TextbookExchangePanel } from "./TextbookExchangePanel";
 import { computeTextbookExchange } from "../lib/textbookExchange";
 import { fileStamp } from "../hooks/useChangeExports";
-import { CHANGE_OFFSETS } from "../../year-data/lib/cohortStore";
+import { CHANGE_OFFSETS, cohortKey } from "../../year-data/lib/cohortStore";
+import { compareWithMainSurvey, type FinalSubjects } from "../lib/mainComparison";
+import { exportMainComparison } from "../lib/exportMainComparison";
 import { useYearData } from "../../year-data/YearDataContext";
 
 type AdjustmentLog = Record<string, { beforeStr: string; afterStr: string; status: 'success' | 'failed'; reason?: string; source?: 'applicant' | 'arbitrary' }[]>;
@@ -62,7 +64,23 @@ export function RosterAfterStep({
   semesterLabel,
 }: RosterAfterStepProps) {
   const [view, setView] = useState<"roster" | "textbook">("roster");
-  const { roster, workYear } = useYearData();
+  const { roster, workYear, cohortStore } = useYearData();
+  // 본조사 대비 인원 비교 — 같은 수강신청 회차의 본조사 결과(main.*)와 1·2학기 변경 후 명단(change(.s1).finalSubjects)을 저장값에서 읽는다
+  const round = cohortKey(workYear, CHANGE_OFFSETS[changeActiveGrade]);
+  const mainStats = cohortStore["main.subjectStats"]?.[round] as SubjectStat[] | undefined;
+  const hasMain = Array.isArray(mainStats) && mainStats.length > 0;
+  const handleExportMainComparison = () => {
+    if (!hasMain) return;
+    const rows = compareWithMainSurvey({
+      stats: mainStats,
+      manual: cohortStore["main.manualStep5Classes"]?.[round] as Record<string, string> | undefined,
+      standardSize: cohortStore["main.standardClassSize"]?.[round] as number | undefined,
+      final1: cohortStore["change.s1.finalSubjects"]?.[round] as FinalSubjects | undefined,
+      final2: cohortStore["change.finalSubjects"]?.[round] as FinalSubjects | undefined,
+    });
+    const who = `${workYear - CHANGE_OFFSETS[changeActiveGrade]}학년도 입학생(${changeActiveGrade === "grade2" ? 2 : 3}학년)`;
+    exportMainComparison(rows, `${who} 본조사 대비 선택과목 변경 후 인원`, `${who} 본조사 대비 변경 후 인원 (${fileStamp()}).xlsx`);
+  };
   // 학번이 입학년도를 넘어 겹칠 수 있어, 지금 보는 학생들의 입학년도 안에서만 찾는다
   const idLookup = useMemo(() => makeIdLookup(roster, workYear - CHANGE_OFFSETS[changeActiveGrade]), [roster, workYear, changeActiveGrade]);
   const exchange = useMemo(
@@ -128,6 +146,17 @@ export function RosterAfterStep({
                 >
                   <Download className="w-4 h-4" />
                   타임별 선택과목 출석부
+                </button>
+              </DownloadPreview>
+              <DownloadPreview run={handleExportMainComparison}>
+                <button
+                  onClick={handleExportMainComparison}
+                  disabled={!hasMain}
+                  title={hasMain ? "본조사 과목별 신청자 수·개설 반 수 옆에 1·2학기 변경 후 인원과 증감을 붙인 표" : "이 학년의 본조사 결과가 없어 비교할 수 없습니다(수강신청 본조사 탭에서 올린 결과가 필요)"}
+                  className="flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-500 disabled:bg-stone-300 disabled:cursor-not-allowed text-white font-medium rounded-lg shadow-md transition-all whitespace-nowrap"
+                >
+                  <Download className="w-4 h-4" />
+                  본조사 대비 인원 비교
                 </button>
               </DownloadPreview>
             </>
