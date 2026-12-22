@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx-js-style";
 import { saveWorkbook } from "@/lib/saveWorkbook";
+import { shiftFormulaRows } from "./shiftFormula";
 
 /** 본조사 설문 엑셀에서 과목 매트릭스가 시작하는 열(0-based). H열부터. */
 const SUBJECT_MATRIX_START_COL = 7;
@@ -110,13 +111,19 @@ export function buildEditedSurveyWorkbook(dataUrl: string, rawRows: Record<strin
   type OutRow = { src: number | null; tmpl: number; id: string; origId: string };
   const isStudent = (r: number) => /^\d{4,}/.test(idAt(r));
   const students: OutRow[] = [];
+  // 학생 아닌 행: 첫 학생보다 위(리로스쿨 원본의 합계 행)는 제자리, 학생 뒤는 맨 아래.
+  // 예전엔 모두 맨 아래로 보내 합계 행이 옮겨지고 학생이 한 행씩 올라가 수식이 어긋났다.
+  const head: number[] = [];
   const tail: number[] = [];
+  let oldFirst = -1, oldLast = -1; // 원본의 학생 덩어리(전출 학생 포함)
   for (let r = startDataRowIndex; r < sheetData.length; r++) {
     if (!sheetData[r] || sheetData[r].length === 0) continue;
     if (isStudent(r)) {
+      if (oldFirst < 0) oldFirst = r;
+      oldLast = r;
       const raw = rawByOrigId.get(idAt(r));
       if (raw) students.push({ src: r, tmpl: r, id: idOfRaw(raw), origId: idAt(r) });
-    } else tail.push(r);
+    } else (oldFirst < 0 ? head : tail).push(r);
   }
   const firstStudentRow = students[0]?.tmpl ?? startDataRowIndex;
 
@@ -140,10 +147,17 @@ export function buildEditedSurveyWorkbook(dataUrl: string, rawRows: Record<strin
   const range = XLSX.utils.decode_range(ws["!ref"] ?? "A1");
   const lastCol = Math.max(range.e.c, headers.length - 1);
   const oldIdCol = lastCol + 1; // "이전학번" 열(옵션)
+  // 수식 칸은 다 옮긴 뒤 새 행 번호로 고친다(rowMap 은 1부터 엑셀 행 번호). own = 전입 행이 견본 행 수식을 받은 경우 [견본 행, 새 행]
+  const rowMap = new Map<number, number>();
+  const formulaCells: { addr: string; own?: [number, number] }[] = [];
   const copyRow = (from: number, to: number) => {
+    rowMap.set(from + 1, to + 1);
     for (let c = 0; c <= lastCol; c++) {
       const cell = ws[XLSX.utils.encode_cell({ r: from, c })];
-      if (cell) next[XLSX.utils.encode_cell({ r: to, c })] = { ...cell };
+      if (!cell) continue;
+      const addr = XLSX.utils.encode_cell({ r: to, c });
+      next[addr] = { ...cell };
+      if (cell.f) formulaCells.push({ addr });
     }
   };
   const put = (r: number, c: number, v: string | number, tmpl: number, styleCol = c) => {
@@ -170,15 +184,21 @@ export function buildEditedSurveyWorkbook(dataUrl: string, rawRows: Record<strin
   if (opts.includeOldId && idHeaderIdx >= 0) put(idHeaderIdx, oldIdCol, "이전학번", idHeaderIdx, idCol);
 
   let out = startDataRowIndex;
+  head.forEach(r => { copyRow(r, out); out++; });
+  const newFirst = out;
   students.forEach((s, i) => {
     if (s.src !== null) {
       copyRow(s.src, out);
       if (s.id !== s.origId) writeIdFields(out, s.id, s.src); // 진급한 학생
     } else {
-      // 서식만 견본 행에서 가져오고 값은 새로 채운다
+      // 서식만 견본 행에서 가져오고 값은 새로 채운다. 견본 행의 수식(과목수 등)은 이 행 번호로 옮겨 받는다
       for (let c = 0; c <= lastCol; c++) {
-        const style = ws[XLSX.utils.encode_cell({ r: s.tmpl, c })]?.s;
-        if (style) next[XLSX.utils.encode_cell({ r: out, c })] = { t: "s", v: "", s: style };
+        const src = ws[XLSX.utils.encode_cell({ r: s.tmpl, c })];
+        const addr = XLSX.utils.encode_cell({ r: out, c });
+        if (src?.f) {
+          next[addr] = { t: "n", v: 0, f: src.f, ...(src.s ? { s: src.s } : {}) };
+          formulaCells.push({ addr, own: [s.tmpl + 1, out + 1] });
+        } else if (src?.s) next[addr] = { t: "s", v: "", s: src.s };
       }
       const row = added.get(s.id)!;
       writeIdFields(out, s.id, s.tmpl);
@@ -191,7 +211,19 @@ export function buildEditedSurveyWorkbook(dataUrl: string, rawRows: Record<strin
     if (opts.includeOldId && s.origId !== s.id) put(out, oldIdCol, s.origId, s.tmpl, idCol);
     out++;
   });
+  const newLast = out - 1;
   tail.forEach(r => { copyRow(r, out); out++; });
+
+  for (let r = 0; r < startDataRowIndex; r++) rowMap.set(r + 1, r + 1);
+  const block = oldFirst >= 0 && newLast >= newFirst
+    ? { oldFirst: oldFirst + 1, oldLast: oldLast + 1, newFirst: newFirst + 1, newLast: newLast + 1 }
+    : undefined;
+  formulaCells.forEach(({ addr, own }) => {
+    const cell = next[addr];
+    if (!cell?.f) return;
+    const m = own ? new Map(rowMap).set(own[0], own[1]) : rowMap;
+    cell.f = shiftFormulaRows(cell.f, m, block);
+  });
 
   const endCol = opts.includeOldId ? oldIdCol : lastCol;
   next["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(out - 1, 0), c: endCol } });

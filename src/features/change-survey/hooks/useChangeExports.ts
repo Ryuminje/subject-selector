@@ -4,6 +4,8 @@ import type { ChangeGradeKey, GradeStringArrays, Step6Row, TimetableData } from 
 import type { StudentTimeData } from "../../../types";
 import { sameSubject } from "../lib/subjectMatch";
 import { splitIntoColumns } from "../lib/sectionSplit";
+import { riroColumns } from "../lib/riroColumns";
+import { repairShiftedFormulas } from "../lib/repairFormulas";
 import { diagnoseIds, displayIdOf, makeIdLookup, makeShownId, sortForDisplay,type IdMode, type SortMode } from "../lib/rosterView";
 import type { RosterStudent } from "../../year-data/lib/roster";
 
@@ -551,16 +553,13 @@ export function useChangeExports(
 
       const subjectHeaders = json[1];
       const norm = (s: string) => s.replace(/\s+/g, '').replace(/Ⅰ/g, 'I').replace(/Ⅱ/g, 'II').replace(/Ⅲ/g, 'III');
-      const subjectColMap: Record<string, number> = {};
       // 과목 열 시작은 올릴 때(useChangeUploads)와 같은 규칙: H열 머리글이 "반배정"이면 I열, 아니면 H열부터.
       // 예전엔 I열로 고정돼 반배정 열이 없는 파일이면 H열 과목의 변경이 빠졌다.
       const startCol = String(subjectHeaders[7] || "").trim() === "반배정" ? 8 : 7;
-
-      for (let c = startCol; c < subjectHeaders.length; c++) {
-        if (subjectHeaders[c]) {
-          subjectColMap[norm(String(subjectHeaders[c]).trim())] = c;
-        }
-      }
+      // 1·2학기에 모두 열린 과목은 같은 이름 열이 둘이라 지금 학기 열에서만 찾는다(lib/riroColumns).
+      // 칸 지우기도 그 학기 열만 — 다른 학기 표시는 건드리지 않는다.
+      const lastCol = XLSX.utils.decode_range(sheet['!ref'] || "A1:A1").e.c;
+      const { colMap: subjectColMap, cols: semesterCols } = riroColumns(json[0] ?? [], subjectHeaders, startCol, lastCol, semesterLabel, norm);
 
       for (let r = 2; r < json.length; r++) {
         const row = json[r];
@@ -622,8 +621,7 @@ export function useChangeExports(
             }
           });
 
-          const range = XLSX.utils.decode_range(sheet['!ref'] || "A1:A1");
-          for (let c = startCol; c <= range.e.c; c++) {
+          for (const c of semesterCols) {
             const cellRef = XLSX.utils.encode_cell({ r, c });
             if (sheet[cellRef]) {
               delete sheet[cellRef];
@@ -639,6 +637,8 @@ export function useChangeExports(
         }
       }
 
+      // 옛 수정본에서 온 파일은 합계·과목수 수식이 한 행씩 밀려 있다(순환 참조 경고) — 행은 두고 수식만 고친다
+      repairShiftedFormulas(sheet);
       saveWorkbook(wb, `${grade === 'grade2' ? '2학년' : '3학년'}_리로스쿨_업로드용_최종.xlsx`);
     } catch (e) {
       console.error(e);
