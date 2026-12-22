@@ -8,6 +8,7 @@ import { saveWorkbook } from "@/lib/saveWorkbook";
 import type { Assignment } from "../types";
 import { timeLabel, type StudentRowsContext } from "./studentRows";
 import { bandList, bandName, classKey } from "./bands";
+import { countPicks } from "@/features/change-survey/lib/repairFormulas";
 
 /** 과목 매트릭스 시작 열 — 본조사 업로드 파서(useMainUploads.ts)와 같은 가정입니다. */
 const SUBJECT_MATRIX_START_COL = 7;
@@ -192,6 +193,9 @@ export function exportRiroschoolXlsx(
     });
     ws["!ref"] = XLSX.utils.encode_range({ s: range.s, e: { r: range.e.r, c: c0 - 1 } });
   }
+
+  // 선택 칸이 1이 아니라 타임 글자라 원본의 SUM 과목수·합계는 0 — COUNTA로 세고 값도 채운다
+  countPicks(ws);
 
   if (opts.output === "tsv") {
     return { ...res, tsv: XLSX.utils.sheet_to_csv(ws, { FS: "\t" }) };

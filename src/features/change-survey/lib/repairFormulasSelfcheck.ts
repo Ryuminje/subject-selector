@@ -1,7 +1,7 @@
 // npx jiti src/features/change-survey/lib/repairFormulasSelfcheck.ts — 가짜 학번만 씀
 import assert from "node:assert/strict";
 import * as XLSX from "xlsx-js-style";
-import { repairShiftedFormulas } from "./repairFormulas";
+import { countPicks, repairShiftedFormulas } from "./repairFormulas";
 
 const head = [
   ["순번", "학번", "이름", "성별", "과정", "메모", "과목수", "1학기 선택군A", ""],
@@ -31,5 +31,23 @@ for (const [a, f] of Object.entries(want)) assert.equal(good[a].f, f);
 
 // 수식 없는 시트도 그대로
 assert.equal(repairShiftedFormulas(XLSX.utils.aoa_to_sheet([...head, stu(1)])), 0);
+
+// countPicks: 타임 글자 칸을 COUNTA로 세고 값을 채움. 빈 글자 칸("")은 지움, 과목수 열 합계는 SUM
+const ab = XLSX.utils.aoa_to_sheet([...head, total,
+  [1, 20101, "학생1", "남", 1, "", 0, "A", "B"],
+  [2, 20102, "학생2", "남", 1, "", 0, "", "C"],
+  [3, 20103, "학생3", "남", 1, "", 0, "B", ""]]);
+for (const [a, f] of Object.entries(want)) ab[a].f = f;
+countPicks(ab);
+assert.deepEqual(["G4", "G5", "G6"].map((a) => [ab[a].f, ab[a].v]), [["COUNTA(H4:I4)", 2], ["COUNTA(H5:I5)", 1], ["COUNTA(H6:I6)", 1]]);
+assert.deepEqual(["H3", "I3"].map((a) => [ab[a].f, ab[a].v]), [["COUNTA(H4:H6)", 2], ["COUNTA(I4:I6)", 2]]);
+assert.deepEqual([ab.G3.f, ab.G3.v], ["SUM(G4:G6)", 4]);
+assert.equal(ab.H5, undefined); // 빈 글자 칸 지움
+assert.equal(countPicks(ab), 0); // 두 번 해도 그대로
+// 선택 칸이 1이면 세는 값이 SUM과 같다
+const one = XLSX.utils.aoa_to_sheet([...head, total, [1, 20101, "학생1", "남", 1, "", 0, 1, 1]]);
+one.G3.f = "SUM(G4:G4)"; one.H3.f = "SUM(H4:H4)"; one.I3.f = "SUM(I4:I4)"; one.G4.f = "SUM(H4:I4)";
+countPicks(one);
+assert.deepEqual([one.G4.v, one.H3.v, one.G3.v], [2, 1, 2]);
 
 console.log("repairFormulas selfcheck ok");

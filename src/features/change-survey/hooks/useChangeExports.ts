@@ -5,7 +5,7 @@ import type { StudentTimeData } from "../../../types";
 import { sameSubject } from "../lib/subjectMatch";
 import { splitIntoColumns } from "../lib/sectionSplit";
 import { riroColumns } from "../lib/riroColumns";
-import { repairShiftedFormulas } from "../lib/repairFormulas";
+import { countPicks, repairShiftedFormulas } from "../lib/repairFormulas";
 import { diagnoseIds, displayIdOf, makeIdLookup, makeShownId, sortForDisplay,type IdMode, type SortMode } from "../lib/rosterView";
 import type { RosterStudent } from "../../year-data/lib/roster";
 
@@ -639,6 +639,8 @@ export function useChangeExports(
 
       // 옛 수정본에서 온 파일은 합계·과목수 수식이 한 행씩 밀려 있다(순환 참조 경고) — 행은 두고 수식만 고친다
       repairShiftedFormulas(sheet);
+      // 선택 칸이 1이 아니라 타임 글자라 SUM은 0 — 과목수·합계를 COUNTA로 세고 값도 채운다
+      countPicks(sheet);
       saveWorkbook(wb, `${grade === 'grade2' ? '2학년' : '3학년'}_리로스쿨_업로드용_최종.xlsx`);
     } catch (e) {
       console.error(e);
