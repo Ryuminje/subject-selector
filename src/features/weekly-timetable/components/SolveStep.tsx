@@ -11,7 +11,7 @@ import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
 import { PRINCIPLES, fixedOf, specLabel, specOf, type Grade, type NoteChoice, type Placement, type Sem } from "../types";
 import { inputSig, solve, type SolveInput, type SolveOutput, type SolveProgress } from "../lib/solver";
 import { verify } from "../lib/verify";
-import { buildExport, fileNames, sheet1Workbook, timetableWorkbook, tooLong, twoRowWorkbook } from "../lib/export";
+import { buildExport, classRowWorkbook, fileNames, sheet1Workbook, timetableWorkbook, tooLong, twoRowWorkbook } from "../lib/export";
 import { schoolName } from "@/config/hub";
 import { candidates, cellsFor, pickLabel, samePick, type Candidate, type Picked } from "../lib/manual";
 
@@ -174,12 +174,12 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
   };
 
   const exp = useMemo(() => (res ? buildExport(semUnits, state, res, classes) : null), [res, semUnits, state, classes]);
-  const download = (kind: "timetable" | "sheet1" | "twoRow") => {
+  const download = (kind: "timetable" | "sheet1" | "twoRow" | "classRow") => {
     if (!exp || !checked || !res) return;
     const warn = [
       checked.hard.length ? `반드시 지킬 것 위반이 ${checked.hard.length}건 남아 있습니다.` : "",
       res.sig !== sig ? "결과를 계산한 뒤 입력이 바뀌었습니다." : "",
-      kind !== "timetable" && exp.noTeacher.length ? `교사가 비어 있는 수업 ${exp.noTeacher.length}개는 이 파일에서 빠집니다.` : "",
+      (kind === "sheet1" || kind === "twoRow") && exp.noTeacher.length ?`교사가 비어 있는 수업 ${exp.noTeacher.length}개는 이 파일에서 빠집니다.` : "",
       kind === "twoRow" && exp.noteConflicts.some((c) => !c.chosen)
         ? `직책과 교사 묶음 비고가 함께 있는 교사 ${exp.noteConflicts.filter((c) => !c.chosen).map((c) => c.teacher).join("·")} — 고르지 않아 비고에 둘 다 적습니다.`
         : "",
@@ -187,6 +187,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     if (warn.length && !window.confirm([...warn, "그래도 내려받을까요?"].join("\n"))) return;
     const names = fileNames(workYear, sem);
     if (kind === "timetable") saveWorkbook(timetableWorkbook(exp, state.frame), names.timetable);
+    else if (kind === "classRow") saveWorkbook(classRowWorkbook(exp, state.frame, `${workYear}학년도 ${sem}학기 전체 학반 시간표`, `${workYear} 학년도 ${sem}학기`, schoolName), names.classRow);
     else if (kind === "twoRow") saveWorkbook(twoRowWorkbook(exp, state.frame, `${workYear}학년도 ${sem}학기 전체 교사 시간표`, `${workYear} 학년도 ${sem}학기`, schoolName), names.twoRow);
     else saveWorkbook(sheet1Workbook(exp, state.frame, `${workYear}학년도 ${sem}학기 시간표 — 시간표 작성 탭에서 만듦`), names.sheet1);
   };
@@ -412,6 +413,11 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
               <DownloadPreview run={() => download("twoRow")}>
                 <button onClick={() => download("twoRow")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
                   <Download className="w-4 h-4" />전체 교사 시간표(두 줄)
+                </button>
+              </DownloadPreview>
+              <DownloadPreview run={() => download("classRow")}>
+                <button onClick={() => download("classRow")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
+                  <Download className="w-4 h-4" />전체 학반 시간표
                 </button>
               </DownloadPreview>
               <span className="text-xs text-stone-500">시트1은 내려받기만 합니다. 교체 도우미 관리자 화면의 &lsquo;시간표 업로드&rsquo;로 직접 올리세요.</span>

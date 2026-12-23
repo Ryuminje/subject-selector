@@ -30,6 +30,9 @@ export interface ExportData {
   noteOf: Record<string, string>; // 교사 → 비고(직책 + 교사 묶음의 비고 말, 여럿이면 "부장·학년부")
   noteConflicts: { teacher: string; role: string; group: string; chosen: boolean }[]; // 직책과 묶음 비고가 다른 교사(noteChoice로 고름, 안 고르면 둘 다)
   names: { name: string; sel: boolean; def: string }[]; // 줄임말 입력 목록(과목·공통 창체 이름)과 기본값
+  // 전체 학반 시간표: 줄 = 기준 반 + 선택 수업 칸(9·10반, 특별실), 칸 = {top: 줄임말, bottom: 교사 줄인 이름}
+  classRows: Record<Grade, Tables>;
+  homeroom: Record<string, string>; // 반 → 담임
 }
 
 /**
@@ -134,6 +137,26 @@ export function buildExport(units: Unit[], st: St, res: Pick<Placement, "slots" 
     for (const s of res.slots[u.key] ?? []) add(twoRow, t, s, { top: shortName(u, abbr), bottom: u.kind === "선택" ? (u.col ?? u.target) : u.target });
   }
   const teachers = Object.keys(twoRow).sort(teacherOrder(units, teacherOf));
+
+  // 전체 학반 시간표: 반 수업·구획은 그 반 줄, 선택 분반은 그 칸(교실) 줄 — 기준 반에 없는 칸(3-10, 특별실)은 줄을 더 만듦.
+  // 교사 이름은 앞 2글자, 앞 2글자가 같은 교사가 있으면 3글자
+  const allTeachers = [...new Set(units.map(teacherOf).filter(Boolean))];
+  const shortT = (t: string) => (allTeachers.some((x) => x !== t && x.slice(0, 2) === t.slice(0, 2)) ? t.slice(0, 3) : t.slice(0, 2));
+  const classRows: Record<Grade, Tables> = { 1: {}, 2: {}, 3: {} };
+  for (const u of units) {
+    const row = u.cls ? `${u.grade}-${u.cls}` : u.kind === "선택" ? u.col : undefined;
+    if (row) for (const s of res.slots[u.key] ?? []) add(classRows[u.grade], row, s, { top: shortName(u, abbr), bottom: shortT(teacherOf(u)) });
+  }
+  // 기준 반의 수업 없는 창체 고정 칸 = 창체 이름(줄임말 있으면 줄임말). 그 밖의 빈 칸은 비움
+  for (const g of [1, 2, 3] as Grade[])
+    for (let k = 1; k <= (classes[g] ?? 0); k++) {
+      const t = (classRows[g][`${g}-${k}`] ??= {});
+      for (const s of fixedOf(st, g, k)) {
+        const sp = specOf(st, g, k, s);
+        const l = specLabel(sp);
+        if (sp.kind === "창체" && !t[s]?.length) t[s] = [{ top: abbr[l]?.trim() || l, bottom: "" }];
+      }
+    }
   const common = new Map<string, string>();
   const allCls = ([1, 2, 3] as Grade[]).flatMap((g) => Array.from({ length: classes[g] ?? 0 }, (_, i) => [g, i + 1] as const));
   if (allCls.length)
@@ -164,7 +187,7 @@ export function buildExport(units: Unit[], st: St, res: Pick<Placement, "slots" 
     const note = [pick !== "group" ? role : "", pick !== "role" ? group : ""].filter(Boolean).join("·");
     if (note) noteOf[t] = note;
   }
-  return { byGrade, byTeacher, byRoom, sheet1, noTeacher, fixed, twoRow, teachers, common, homeroomOf, noteOf, noteConflicts, names: [...names.values()] };
+  return { byGrade, byTeacher, byRoom, sheet1, noTeacher, fixed, twoRow, teachers, common, homeroomOf, noteOf, noteConflicts, names: [...names.values()], classRows, homeroom: st.homeroom ?? {} };
 }
 
 // ── 엑셀 ────────────────────────────────────────────
@@ -357,7 +380,94 @@ export function twoRowWorkbook(data: ExportData, frame: WeeklyFrame, title: stri
   return wb;
 }
 
+/** 학반 줄 순서: 기준 반(학년-번호)은 번호 순, 그 밖의 칸(특별실)은 뒤에 이름 순 */
+const classOrder = (a: string, b: string) => {
+  const n = (s: string) => (/^\d-\d+$/.test(s) ? Number(s.split("-")[1]) : Infinity);
+  return n(a) - n(b) || (n(a) === Infinity ? sortKo(a, b) : 0);
+};
+
+/**
+ * 전체 학반 시간표: 학교가 쓰던 표 모양(반마다 과목 줄·교사 줄, 오른쪽 학반·담임·비고).
+ * 1행 제목, 2행 학년도·학교, 3행 요일(합침), 4행 교시. 수업이 없는 칸은 비움(기준 반의 고정 칸은 창체 이름 등).
+ */
+export function classRowWorkbook(data: ExportData, frame: WeeklyFrame, title: string, yearText: string, school: string): XLSX.WorkBook {
+  const slots = frameSlots(frame);
+  const n = slots.length;
+  const last = n + 3; // 학반 + 칸들 + 학반·담임·비고
+  const ws: XLSX.WorkSheet = {};
+  const merges: XLSX.Range[] = [];
+  const med = { style: "medium", color: { rgb: "000000" } };
+  const h = { style: "hair", color: { rgb: "000000" } };
+  const dayStart = new Set(frame.days.filter((d) => frame.periods[d]).map((d) => slots.indexOf(`${d}1`) + 1));
+  const put = (r: number, c: number, v: string | number, o: { topMed?: boolean; size?: number; bold?: boolean; fill?: string } = {}) =>
+    (ws[XLSX.utils.encode_cell({ r, c })] = {
+      v,
+      t: typeof v === "number" ? "n" : "s",
+      s: {
+        font: { name: "바탕체", sz: o.size ?? 9, bold: o.bold },
+        alignment: { horizontal: "center", vertical: "center", wrapText: true },
+        ...(o.fill ? { fill: { fgColor: { rgb: o.fill } } } : {}),
+        ...(r >= 2 ? { border: { top: o.topMed ? med : h, bottom: h, left: dayStart.has(c) || c === n + 1 || c === 0 ? med : h, right: c === last ? med : h } } : {}),
+      },
+    });
+  const merge = (r1: number, c1: number, r2: number, c2: number) => merges.push({ s: { r: r1, c: c1 }, e: { r: r2, c: c2 } });
+
+  put(0, 0, title, { size: 16, bold: true });
+  merge(0, 0, 0, last);
+  const half = Math.floor(last / 2);
+  put(1, 0, yearText);
+  merge(1, 0, 1, half);
+  put(1, half + 1, school);
+  merge(1, half + 1, 1, last);
+  for (const [c, label] of [[0, "학반"], [n + 1, "학반"], [n + 2, "담임"], [n + 3, "비고"]] as const) {
+    put(2, c, label, { topMed: true });
+    put(3, c, "");
+    merge(2, c, 3, c);
+  }
+  let col = 1;
+  for (const d of frame.days) {
+    const len = frame.periods[d] ?? 0;
+    for (let p = 1; p <= len; p++) {
+      put(2, col, d, { topMed: true });
+      put(3, col++, p);
+    }
+    if (len > 1) merge(2, col - len, 2, col - 1);
+  }
+
+  const rows = ([1, 2, 3] as Grade[]).flatMap((g) => Object.keys(data.classRows[g]).sort(classOrder).map((name) => [g, name] as const));
+  rows.forEach(([g, name], i) => {
+    const r = 4 + i * 2;
+    put(r, 0, name, { topMed: true });
+    put(r + 1, 0, "");
+    merge(r, 0, r + 1, 0);
+    slots.forEach((s, j) => {
+      const cs = data.classRows[g][name][s] ?? [];
+      const fill = cs.length > 1 ? "FECACA" : undefined; // 겹침
+      put(r, j + 1, cs.map((c) => c.top).join("/"), { topMed: true, fill });
+      put(r + 1, j + 1, cs.map((c) => c.bottom).join("/"), { size: 8, fill });
+    });
+    put(r, n + 1, name, { topMed: true });
+    put(r, n + 2, data.homeroom[name]?.trim() ?? "", { topMed: true });
+    put(r, n + 3, "", { topMed: true });
+    for (const c of [n + 1, n + 2, n + 3]) {
+      put(r + 1, c, "");
+      merge(r, c, r + 1, c);
+    }
+  });
+
+  ws["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: 4 + rows.length * 2 - 1, c: last } });
+  ws["!merges"] = merges;
+  ws["!cols"] = [{ wch: 6.25 }, ...slots.map(() => ({ wch: 6.5 })), { wch: 6.25 }, { wch: 7.5 }, { wch: 7.5 }];
+  ws["!rows"] = [{ hpt: 18 }, { hpt: 16 }, { hpt: 16 }, { hpt: 16 }, ...rows.flatMap(() => [{ hpt: 29 }, { hpt: 16 }])]; // 과목 줄은 두 줄이 들어가게
+  ws["!margins"] = { left: 0.79, right: 0.79, top: 0.79, bottom: 0.79, header: 0, footer: 0 };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "전체 학반 시간표");
+  wb.Workbook = { Names: [{ Name: "_xlnm.Print_Titles", Sheet: 0, Ref: "'전체 학반 시간표'!$A:$A,'전체 학반 시간표'!$1:$4" }] };
+  return wb;
+}
+
 export const fileNames = (year: number, sem: Sem) => ({
+  classRow: `${year}학년도 ${sem}학기 전체 학반 시간표.xlsx`,
   timetable: `${year}학년도 ${sem}학기 시간표(반·교사·교실).xlsx`,
   sheet1: `${year}학년도 ${sem}학기 교체 도우미 시트1.xlsx`,
   twoRow: `${year}학년도 ${sem}학기 전체 교사 시간표(두 줄).xlsx`,

@@ -8,7 +8,7 @@ import { applyFixed, buildUnits, makeExtras, parseCustomTime, parseShares, prech
 import { solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
-import { buildExport, cellText, sheet1Workbook, shortName, timetableWorkbook, tooLong, twoRowWorkbook } from "./export";
+import { buildExport, cellText, classRowWorkbook, sheet1Workbook, shortName, timetableWorkbook, tooLong, twoRowWorkbook } from "./export";
 import { apinRows, importApin, importHoursTable, importWorkbook } from "./excel";
 import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
@@ -197,6 +197,24 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.deepEqual(rows[7], ["", "", "", "3-1", "3-1", "", "", "", "", "", ""]); // 선택은 교실 이름이 아니라 칸
   assert.deepEqual(rows[8].slice(0, 4), [3, "가", "", "수학"]);
   assert.equal(rows.length, 10);
+
+  // 전체 학반 시간표: 기준 반 + 기준 반에 없는 선택 칸(3-2·특별실) 줄, 빈 칸은 비움, 교사는 앞 2글자(겹치면 3글자)
+  const extra = [
+    mk({ grade: 3, kind: "선택", subject: "심리학", category: "사회", target: "A·3-2", time: "A", col: "3-2", room: "3-2", hours: 1 }, "김가나"),
+    mk({ grade: 3, kind: "선택", subject: "화학", category: "과학", target: "A·과학실", time: "A", col: "과학실", room: "과학실", hours: 1 }, "김가다"),
+  ];
+  const resC = { ...res, slots: { ...res.slots, [extra[0].key]: ["월2"], [extra[1].key]: ["월3"] } };
+  const dc = buildExport([...us, ...extra], st, resC, { 1: 2, 2: 0, 3: 1 });
+  const cw = classRowWorkbook(dc, st.frame, "제목", "2026 학년도 1학기", "학교");
+  const cr = XLSX.utils.sheet_to_json<(string | number)[]>(cw.Sheets["전체 학반 시간표"], { header: 1, defval: "" });
+  assert.deepEqual(cr[2], ["학반", "월", "월", "월", "화", "화", "학반", "담임", "비고"]);
+  assert.deepEqual(cr[3], ["", 1, 2, 3, 1, 2, "", "", ""]);
+  assert.deepEqual(cr[4], ["1-1", "국", "", "", "동아", "국", "1-1", "", ""]); // 고정 칸은 창체 이름, 수업 없는 칸은 비움
+  assert.deepEqual(cr[5], ["", "갑", "", "", "", "갑", "", "", ""]);
+  assert.deepEqual(cr[6], ["1-2", "", "수학", "공강", "동아", "", "1-2", "갑", ""]);
+  assert.deepEqual(cr.slice(8).filter((_, i) => i % 2 === 0).map((r) => r[0]), ["3-1", "3-2", "과학실"]); // 기준 반 1개 + 선택 칸 줄
+  assert.deepEqual([cr[8][2], cr[9][2], cr[10][2], cr[11][2], cr[12][3], cr[13][3]], ["A매체의", "을", "A심리학", "김가나", "A화학", "김가다"]);
+  assert.equal(cr.length, 14);
 }
 
 // ③ 교사 배정 순서: 학년 → 학기 → 교과(군)(처음 나온 순) → 과목 → 대상(숫자 크기), 교과 모름·공강은 뒤
