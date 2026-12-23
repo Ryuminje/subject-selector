@@ -745,18 +745,25 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
     U(3, "선택", "기하", "A·3-3", 4, { time: "A", col: "3-3", category: "수학" }),
     U(3, "선택", "논술", "G·3-3", 1, { time: "G", col: "3-3", hourIdx: [4], timeHours: 5 }),
     U(2, "지정", "수학", "2-1", 3, { cls: 1 }), // 교사 없음
+    U(3, "선택", "확률과 통계", "B·3-2", 3, { time: "B", col: "3-2", category: "수학" }),
   ];
   const as: Record<string, string> = {
     [au[0].key]: "갑", [au[1].key]: "갑 2, 을 2", [au[2].key]: "갑",
-    [au[3].key]: "을 A1·A2, 정 A3·A4", [au[4].key]: "을 2, 병 2", [au[5].key]: "병", [au[6].key]: "병",
+    [au[3].key]: "을 A1·A2, 정 A3·A4", [au[4].key]: "을 2, 병 2", [au[5].key]: "병", [au[6].key]: "병", [au[8].key]: "병",
   };
   const r = apinRows(au, as, 1, { 1: 2, 2: 1, 3: 3 });
   assert.deepEqual(r.aoa[1].slice(0, 3), ["교사", "과목", "타임(동시수업명)/반"]);
   assert.deepEqual(r.aoa[0].slice(3, 9), [1, "", 2, 3, "", ""]); // 학년은 첫 반 열에만
   assert.deepEqual(r.noTeacher, ["2학년 수학 2-1"]);
   assert.deepEqual(r.numbered, ["3학년 화법과 언어 A·3-1"]);
-  assert.equal(r.aoa.at(-1)!.at(-1), 4 + 4 + 1 + 4 + 4 + 4 + 1); // 계 = 교사가 있는 수업 시수 합
-  assert.deepEqual(r.aoa.slice(2, -1).map((x) => x[0]), ["갑", "갑", "을", "을", "을", "을", "을", "정", "정", "병", "병", "병", "병"]); // 시수가 가장 많은 교과(군) 순(병은 수학), 같은 과목·묶음은 한 줄
+  assert.equal(r.aoa.at(-1)!.at(-1), 4 + 4 + 1 + 4 + 4 + 4 + 1 + 3); // 계 = 교사가 있는 수업 시수 합
+  const body = r.aoa.slice(2, -1);
+  assert.deepEqual(body.map((x) => x[0]), ["갑", "갑", "을", "을", "을", "을", "을", "정", "정", ...Array(8).fill("병")]); // 시수가 가장 많은 교과(군) 순(병은 수학), 같은 과목·묶음은 한 줄
+  // 3학년 A타임엔 나눠 맡은 수업이 있어 혼자 맡은 기하도 A1~A4 한 줄씩, 나눈 수업 없는 B타임은 "B" 그대로
+  assert.deepEqual(body.filter((x) => x[0] === "병").map((x) => `${x[1]} ${x[2]}`), [
+    "화법과 언어 A1", "화법과 언어 A2", "기하 A1", "기하 A2", "기하 A3", "기하 A4", "논술 G5", "확률과 통계 B",
+  ]);
+  assert.ok(body.filter((x) => x[1] === "기하").every((x) => x.at(-1) === 1));
   assert.equal(r.aoa[2][1], GONGGANG);
   const w = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(w, XLSX.utils.aoa_to_sheet(r.aoa), "교사별 시수표");
@@ -768,6 +775,7 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.equal(norm(back.assign[au[4].key]), "병 A1·A2, 을 A3·A4"); // 을은 A·3-2에서 A1·A2를 쓰므로 A3·A4
   assert.equal(back.assign[au[5].key], "병");
   assert.equal(back.assign[au[6].key], "병"); // G5 한 시간을 혼자 맡음
+  assert.equal(back.assign[au[8].key], "병");
   assert.deepEqual(back.guessed, []);
   assert.equal(back.unmatched.length, 1); // 공강 줄은 올리기에서 넣지 않음
 }

@@ -794,7 +794,7 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
         한 수업을 여러 교사가 나눠 맡으면 <b className="text-stone-700">김교사 2, 이교사 1</b>처럼 이름 뒤에 띄어 시간을 적습니다. 한 사람은 시간을 빼도 됩니다(남은 시간을 맡음). 선택과목 칸을 나누면 그 타임 안에서 교사마다 몇 시간씩 맡고, 어느 시간인지는 계산이 정합니다.
         압핀처럼 시간 번호를 정하려면 <b className="text-stone-700">김교사 A1·A2, 이교사 A3·A4</b>로 적습니다 — 같은 번호(A1)는 모든 칸이 같은 시간에 듣습니다.
       </p>
-      <p className="text-sm text-stone-500 mb-1">&lsquo;압핀 시수표 내려받기&rsquo;는 맨 위에서 고른 학기의 교사 배정을 압핀 교사별 시수표(교사 | 과목 | 타임(동시수업명)/반 | 반별 시간) 모양으로 내려받습니다. 혼자 맡은 타임 수업은 &lsquo;A&rsquo;, 나눠 맡은 것은 시간마다 &lsquo;A1&rsquo;·&lsquo;A2&rsquo; 한 줄씩입니다.</p>
+      <p className="text-sm text-stone-500 mb-1">&lsquo;압핀 시수표 내려받기&rsquo;는 맨 위에서 고른 학기의 교사 배정을 압핀 교사별 시수표(교사 | 과목 | 타임(동시수업명)/반 | 반별 시간) 모양으로 내려받습니다. 혼자 맡은 타임 수업은 &lsquo;A&rsquo;, 나눠 맡은 것은 시간마다 &lsquo;A1&rsquo;·&lsquo;A2&rsquo; 한 줄씩입니다. 같은 학년·타임에 나눠 맡은 수업이 하나라도 있으면 그 타임은 혼자 맡은 수업도 시간마다 한 줄씩 씁니다.</p>
       <p className="text-sm text-stone-500 mb-1">교과별 시수배정표(시트마다 교과, &lsquo;과목명 | 1학년 … 총계&rsquo; 머리글)도 올릴 수 있습니다(맨 위에서 고른 학기로 넣음). 공강·진로는 반마다 교사 한 명이어야 해서, 한 반에 둘 이상 적혔거나 반을 알 수 없으면 넣지 않고 &lsquo;공강·진로 정리&rsquo;에서 고르게 합니다.</p>
       <p className="text-sm text-stone-500 mb-3">압핀 시수표(교사·과목·타임(동시수업명)/반 열)를 그대로 올려도 됩니다. 맨 위에서 고른 학기로 교사를 넣고, 선택과목 변경 탭에 없는 타임(예: G)은 ② 직접 만든 타임으로 만듭니다.</p>
       <HomeroomCard api={api} />

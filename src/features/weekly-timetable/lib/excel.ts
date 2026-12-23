@@ -251,6 +251,7 @@ export function importApin(buf: ArrayBuffer, units: Unit[], sem: Sem, customTime
 // ── 압핀 시수표 내려받기 ──
 // 올리기(importApin)가 읽는 모양 그대로: 1행 "학년(계열)"·학년 번호, 2행 교사 | 과목 | 타임(동시수업명)/반 | 반 번호… | 계, 맨 끝 "계" 줄.
 // 반 수업은 묶음 칸이 비고, 타임 수업은 혼자 맡으면 "A", 나눠 맡으면 시간마다 "A1"·"A2" 한 줄씩(압핀 예시 파일과 같음).
+// 같은 학년·타임에 나눠 맡은 수업이 하나라도 있으면 그 타임은 혼자 맡은 수업도 시간마다 한 줄씩(사용자 요청 2026-12-23).
 
 export interface ApinRows {
   aoa: (string | number)[][];
@@ -274,9 +275,17 @@ export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem
   const pseudo: Unit[] = []; // 교사 정렬용(교사마다 나눈 수업)
   const teacherOfKey = new Map<string, string>();
   const used = new Map<string, Set<number>>(); // 교사|학년|타임 → 이미 쓴 시간 번호(같은 시간 겹침 피하기)
+  const sharesOf = us.map((u) => unitShares(u, assign[u.key]?.trim() ?? ""));
+  // 번호 줄로 쓰는 수업(나눠 맡음·시간 번호 정함)이 하나라도 있는 학년|타임 → 그 타임은 혼자 맡은 수업도 번호 줄로
+  const splitTimes = new Set(
+    us.flatMap((u, i) => {
+      const { shares, error } = sharesOf[i];
+      return u.time && !error && shares.length && (shares.length > 1 || shares[0].idx || u.hourIdx) ? [`${u.grade}|${u.time}`] : [];
+    }),
+  );
   us.forEach((u, order) => {
     const name = `${u.grade}학년 ${u.subject} ${u.target}`;
-    const { shares, error } = unitShares(u, assign[u.key]?.trim() ?? "");
+    const { shares, error } = sharesOf[order];
     if (error || !shares.length) return void noTeacher.push(name);
     for (const s of shares) {
       const k = `${u.key}#${s.teacher}`;
@@ -292,7 +301,7 @@ export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem
     if (!(k >= 1)) return void noTeacher.push(name);
     const T = u.time;
     const one = shares.length === 1 && !shares[0].idx;
-    if (one && !u.hourIdx) return void add(shares[0].teacher, u.subject, T, u.grade, k, shares[0].hours, order);
+    if (one && !u.hourIdx && !splitTimes.has(`${u.grade}|${T}`)) return void add(shares[0].teacher, u.subject, T, u.grade, k, shares[0].hours, order);
     const allowed = u.hourIdx ?? Array.from({ length: u.timeHours ?? u.hours }, (_, i) => i);
     const taken = new Set(shares.flatMap((s) => s.idx ?? []));
     for (const s of shares) {
@@ -303,7 +312,8 @@ export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem
         const free = allowed.filter((i) => !taken.has(i));
         idx = [...free.filter((i) => !mine.has(i)), ...free.filter((i) => mine.has(i))].slice(0, s.hours);
         idx.forEach((i) => taken.add(i));
-        if (!numbered.includes(name)) numbered.push(name);
+        // 혼자 타임 시간을 다 맡으면 번호가 정해진 것이라 경고 안 함
+        if (!(one && s.hours >= allowed.length) && !numbered.includes(name)) numbered.push(name);
       }
       const mk = `${s.teacher}|${u.grade}|${T}`;
       used.set(mk, new Set([...(used.get(mk) ?? []), ...idx]));
