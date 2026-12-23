@@ -252,6 +252,7 @@ export function importApin(buf: ArrayBuffer, units: Unit[], sem: Sem, customTime
 // 올리기(importApin)가 읽는 모양 그대로: 1행 "학년(계열)"·학년 번호, 2행 교사 | 과목 | 타임(동시수업명)/반 | 반 번호… | 계, 맨 끝 "계" 줄.
 // 반 수업은 묶음 칸이 비고, 타임 수업은 혼자 맡으면 "A", 나눠 맡으면 시간마다 "A1"·"A2" 한 줄씩(압핀 예시 파일과 같음).
 // 같은 학년·타임에 나눠 맡은 수업이 하나라도 있으면 그 타임은 혼자 맡은 수업도 시간마다 한 줄씩(사용자 요청 2026-12-23).
+// 공강은 묶음 "Z", 기준 반 칸에 타임 수업이 모자라면 맨 끝에 "A공강 | AA | A" 줄(같은 날 요청).
 
 export interface ApinRows {
   aoa: (string | number)[][];
@@ -283,6 +284,22 @@ export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem
       return u.time && !error && shares.length && (shares.length > 1 || shares[0].idx || u.hourIdx) ? [`${u.grade}|${u.time}`] : [];
     }),
   );
+  // 학년|타임|반 → 그 칸에 들어간 시간·번호(빈 칸 채우기용). 교사가 없는 수업도 칸은 차 있음
+  const occ = new Map<string, { hours: number; idx: Set<number> }>();
+  const occOf = (g: Grade, T: string, k: number) => {
+    const key = `${g}|${T}|${k}`;
+    const o = occ.get(key) ?? { hours: 0, idx: new Set<number>() };
+    occ.set(key, o);
+    return o;
+  };
+  const timeHours = new Map<string, number>(); // 학년|타임 → 타임 시간(그 타임 수업 중 가장 긴 것)
+  for (const u of us) {
+    const k = Number((u.col ?? "").split("-")[1]);
+    if (!u.time || !(k >= 1)) continue;
+    occOf(u.grade, u.time, k).hours += u.hours;
+    const tk = `${u.grade}|${u.time}`;
+    timeHours.set(tk, Math.max(timeHours.get(tk) ?? 0, u.timeHours ?? u.hours));
+  }
   us.forEach((u, order) => {
     const name = `${u.grade}학년 ${u.subject} ${u.target}`;
     const { shares, error } = sharesOf[order];
@@ -294,7 +311,8 @@ export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem
     }
     const k = Number((u.col ?? "").split("-")[1] ?? u.cls);
     if (!u.time) {
-      if (u.cls) for (const s of shares) add(s.teacher, u.subject, "", u.grade, u.cls, s.hours, order);
+      // 공강은 Z타임(사용자 요청 2026-12-23)
+      if (u.cls) for (const s of shares) add(s.teacher, u.subject, u.kind === "공강" ? "Z" : "", u.grade, u.cls, s.hours, order);
       else noTeacher.push(name);
       return;
     }
@@ -318,8 +336,26 @@ export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem
       const mk = `${s.teacher}|${u.grade}|${T}`;
       used.set(mk, new Set([...(used.get(mk) ?? []), ...idx]));
       for (const i of idx) add(s.teacher, u.subject, `${T}${i + 1}`, u.grade, k, 1, order);
+      idx.forEach((i) => occOf(u.grade, T, k).idx.add(i));
     }
   });
+
+  // 기준 반 칸에 그 타임 수업이 모자라면 "A공강 | AA | A"(번호 줄 타임이면 빈 번호마다 A1…) 줄로 채움 — 압핀 예시의 "B공강 BBB B"(사용자 요청 2026-12-23)
+  let gapOrder = us.length;
+  const gapKeys = new Set<string>();
+  for (const [tk, th] of [...timeHours].sort(([a], [b]) => a.localeCompare(b))) {
+    const [gs, T] = tk.split("|");
+    const g = Number(gs) as Grade;
+    for (let k = 1; k <= (classes[g] ?? 0); k++) {
+      const o = occOf(g, T, k);
+      const missing = th - o.hours;
+      if (missing <= 0) continue;
+      const teacher = `${T}공강`;
+      gapKeys.add(teacher);
+      if (!splitTimes.has(tk)) add(teacher, T + T, T, g, k, missing, gapOrder++);
+      else for (const i of Array.from({ length: th }, (_, i) => i).filter((i) => !o.idx.has(i)).slice(0, missing)) add(teacher, T + T, `${T}${i + 1}`, g, k, 1, gapOrder++);
+    }
+  }
 
   const grades = ([1, 2, 3] as Grade[]).filter((g) => nCols[g] > 0);
   const cols = grades.flatMap((g) => Array.from({ length: nCols[g] }, (_, i) => `${g}-${i + 1}`));
@@ -328,7 +364,10 @@ export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem
   const byOrder = teacherOrder(pseudo, (u) => teacherOfKey.get(u.key) ?? "");
   const rank = (r: { subject: string }) => (r.subject === "공강" ? 0 : r.subject === "진로" ? 1 : 2);
   const body = [...rows.values()]
-    .sort((a, b) => byOrder(a.teacher, b.teacher) || rank(a) - rank(b) || a.order - b.order || a.label.localeCompare(b.label, "ko", { numeric: true }))
+    .sort((a, b) =>
+      Number(gapKeys.has(a.teacher)) - Number(gapKeys.has(b.teacher)) || // 빈 칸 줄은 맨 끝(예시 파일처럼)
+      (gapKeys.has(a.teacher) ? 0 : byOrder(a.teacher, b.teacher) || rank(a) - rank(b) || a.order - b.order) || // 빈 칸 줄은 묶음(A1·A2…·B) 순
+      a.label.localeCompare(b.label, "ko", { numeric: true }))
     .map((r) => {
       const hs = cols.map((c) => r.cells.get(c) ?? 0);
       return [r.teacher, r.subject, r.label, ...hs.map((h) => h || ""), hs.reduce((a, b) => a + b, 0)];

@@ -756,9 +756,17 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.deepEqual(r.aoa[0].slice(3, 9), [1, "", 2, 3, "", ""]); // 학년은 첫 반 열에만
   assert.deepEqual(r.noTeacher, ["2학년 수학 2-1"]);
   assert.deepEqual(r.numbered, ["3학년 화법과 언어 A·3-1"]);
-  assert.equal(r.aoa.at(-1)!.at(-1), 4 + 4 + 1 + 4 + 4 + 4 + 1 + 3); // 계 = 교사가 있는 수업 시수 합
-  const body = r.aoa.slice(2, -1);
-  assert.deepEqual(body.map((x) => x[0]), ["갑", "갑", "을", "을", "을", "을", "을", "정", "정", ...Array(8).fill("병")]); // 시수가 가장 많은 교과(군) 순(병은 수학), 같은 과목·묶음은 한 줄
+  // 계 = 교사가 있는 수업 시수 합 + 빈 칸 줄(B: 3-1·3-3 각 3, G: 3-1·3-2 각 5, 3-3은 G5만 차서 4)
+  assert.equal(r.aoa.at(-1)!.at(-1), 4 + 4 + 1 + 4 + 4 + 4 + 1 + 3 + 6 + 14);
+  const all = r.aoa.slice(2, -1);
+  assert.deepEqual(all.map((x) => x[0]), ["갑", "갑", "을", "을", "을", "을", "을", "정", "정", ...Array(8).fill("병"), "B공강", ...Array(5).fill("G공강")]); // 시수가 가장 많은 교과(군) 순(병은 수학), 같은 과목·묶음은 한 줄, 빈 칸 줄은 맨 끝
+  assert.equal(r.aoa[2][2], "Z"); // 공강은 Z타임
+  // 빈 칸 줄: 번호 줄 아닌 B타임은 "B" 한 줄(3-1·3-3 칸), 번호 줄인 G타임은 빈 번호마다(3-3은 G5가 차 있어 G1~G4)
+  const gaps = all.filter((x) => /공강$/.test(String(x[0]))).map((x) => [x[1], x[2], ...x.slice(3)].join(","));
+  assert.deepEqual(gaps, [
+    "BB,B,,,,3,,3,6", "GG,G1,,,,1,1,1,3", "GG,G2,,,,1,1,1,3", "GG,G3,,,,1,1,1,3", "GG,G4,,,,1,1,1,3", "GG,G5,,,,1,1,,2",
+  ]);
+  const body = all.filter((x) => !/공강$/.test(String(x[0])));
   // 3학년 A타임엔 나눠 맡은 수업이 있어 혼자 맡은 기하도 A1~A4 한 줄씩, 나눈 수업 없는 B타임은 "B" 그대로
   assert.deepEqual(body.filter((x) => x[0] === "병").map((x) => `${x[1]} ${x[2]}`), [
     "화법과 언어 A1", "화법과 언어 A2", "기하 A1", "기하 A2", "기하 A3", "기하 A4", "논술 G5", "확률과 통계 B",
@@ -777,7 +785,12 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.equal(back.assign[au[6].key], "병"); // G5 한 시간을 혼자 맡음
   assert.equal(back.assign[au[8].key], "병");
   assert.deepEqual(back.guessed, []);
-  assert.equal(back.unmatched.length, 1); // 공강 줄은 올리기에서 넣지 않음
+  assert.equal(back.unmatched.length, 7); // 공강 줄·빈 칸 줄(B공강 1, G공강 5)은 올리기에서 넣지 않음
+
+  // 빈 칸은 기준 반만: 기준 반 2개, 선택 칸 3-4가 있어도 3-3은 채우지 않음
+  const bu: Unit[] = [U(3, "선택", "기하", "A·3-1", 4, { time: "A", col: "3-1" }), U(3, "선택", "기하", "A·3-4", 4, { time: "A", col: "3-4" })];
+  const br = apinRows(bu, { [bu[0].key]: "갑", [bu[1].key]: "을" }, 1, { 1: 0, 2: 0, 3: 2 });
+  assert.deepEqual(br.aoa.slice(2, -1).filter((x) => x[0] === "A공강").map((x) => x.slice(1)), [["AA", "A", "", 4, "", "", 4]]);
 }
 
 
