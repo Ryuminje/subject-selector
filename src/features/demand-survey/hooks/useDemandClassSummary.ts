@@ -387,7 +387,9 @@ export function useDemandClassSummary(
         const parsedSubj = parsedCurriculumList[gradeKey]?.find(p => normalizeSubjectName(p.subject) === normStatSubj);
 
         let sem1 = 0, sem2 = 0;
-        if (stat.semester.includes("1학기") && parsedSubj?.sem1) sem1 = parsedSubj.sem1;
+        // "1~2학기"엔 "1학기" 글자가 없어 예전엔 2학기 학점만 셌음 — 1·2학기 모두
+        const both = /1\s*[~,-]\s*2학기/.test(stat.semester);
+        if ((both || stat.semester.includes("1학기")) && parsedSubj?.sem1) sem1 = parsedSubj.sem1;
         if (stat.semester.includes("2학기") && parsedSubj?.sem2) sem2 = parsedSubj.sem2;
 
         let category = subjectMap[gradeKey]?.[stat.subject];

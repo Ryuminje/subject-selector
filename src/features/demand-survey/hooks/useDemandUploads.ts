@@ -4,6 +4,7 @@ import { useCohortState } from "../../year-data/useCohortState";
 import { usePreviousRoundsImport } from "../../year-data/usePreviousRoundsImport";
 import { GRADE_OFFSETS } from "../../year-data/lib/cohortStore";
 import * as XLSX from "xlsx-js-style";
+import { matrixPick, matrixSurveyLayout } from "../lib/matrixSurvey";
 import type { GradeKey, HierarchyRule, ParsedCurriculumSubject, ProcessedStudent, SubjectCategory, SubjectMap, SubjectStat } from "../../../types";
 
 export function normalizeSubjectName(name: string): string {
@@ -171,7 +172,9 @@ export function useDemandUploads(
         }
       }
 
-      const startDataRowIndex = hasMultiRowHeader ? headerRowIndex + 2 : headerRowIndex + 1;
+      // 본조사 양식(학생 칸에 선택 표시 1)이면 본조사 탭과 같은 "묶음::과목" 머리글로 읽는다
+      const matrix = matrixSurveyLayout(sheetData);
+      const startDataRowIndex = matrix ? matrix.startDataRowIndex : hasMultiRowHeader ? headerRowIndex + 2 : headerRowIndex + 1;
 
       const dataObjects: any[] = [];
       for (let i = startDataRowIndex; i < sheetData.length; i++) {
@@ -180,7 +183,7 @@ export function useDemandUploads(
 
         const obj: any = {};
         let hasAnyData = false;
-        headers.forEach((header, colIndex) => {
+        (matrix ? matrix.headers : headers).forEach((header, colIndex) => {
           if (header) {
             const val = row[colIndex];
             obj[header] = val !== undefined ? val : "";
@@ -461,6 +464,7 @@ export function useDemandUploads(
 
       const semester1: string[] = [];
       const semester2: string[] = [];
+      const semester1_2: string[] = [];
       let basicCount = 0;
       let socialCount = 0;
       let scienceCount = 0;
@@ -475,6 +479,23 @@ export function useDemandUploads(
       });
 
       subjectKeys.forEach(k => {
+        // 본조사 양식 열("묶음::과목", 칸 값 = 선택 표시) — 학기·묶음은 윗줄 머리글에서. 1~2학기 과목은 본조사 탭처럼 교과 수 2로 센다
+        if (k.includes("::")) {
+          const pick = matrixPick(k, row[k]);
+          if (!pick) return;
+          (pick.semester === "1학기" ? semester1 : pick.semester === "2학기" ? semester2 : semester1_2).push(pick.subject);
+          const inc = pick.semester === "1~2학기" ? 2 : 1;
+          const cat = getSubjectCategory(pick.subject, activeGrade);
+          if (cat === "기초") basicCount += inc;
+          if (cat === "사회") socialCount += inc;
+          if (cat === "과학") scienceCount += inc;
+          const { group } = parseGroupAndSemester(pick.parent);
+          const statKey = `${group}|${pick.semester}|${pick.subject}`;
+          if (!statsMap[statKey]) statsMap[statKey] = { group, semester: pick.semester, count: 0 };
+          statsMap[statKey].count++;
+          return;
+        }
+
         const val = String(row[k] || "");
         if (!val || val === "undefined") return;
 
@@ -507,7 +528,7 @@ export function useDemandUploads(
         });
       });
 
-      const allSubjects = [...semester1, ...semester2].filter(Boolean);
+      const allSubjects = [...semester1, ...semester1_2, ...semester2].filter(Boolean);
       const subjectCounts: Record<string, number> = {};
       allSubjects.forEach(s => {
         subjectCounts[s] = (subjectCounts[s] || 0) + 1;
@@ -520,6 +541,7 @@ export function useDemandUploads(
       const getSemester = (subj: string) => {
         const normSubj = normalizeSubjectName(subj);
         if (semester1.some(s => normalizeSubjectName(s) === normSubj)) return 1;
+        if (semester1_2.some(s => normalizeSubjectName(s) === normSubj)) return 1;
         if (semester2.some(s => normalizeSubjectName(s) === normSubj)) return 2;
         return 0;
       };
@@ -556,6 +578,7 @@ export function useDemandUploads(
         classNum,
         num,
         semester1,
+        ...(semester1_2.length ? { semester1_2 } : {}),
         semester2,
         basicCount,
         socialCount,

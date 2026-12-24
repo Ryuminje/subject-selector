@@ -98,7 +98,7 @@
 - 컨테이너 파일에 직접 `useState`나 JSX를 다시 추가하지 마세요. 관련 있는 훅 파일을 찾아 그 안에서 state/로직을 수정하고, 렌더링은 해당 스텝 컴포넌트에서 수정하세요.
 - `main-survey`와 `demand-survey`는 구조가 거의 동일하지만 세부 로직이 다른 곳이 있습니다:
   - 교육과정 파싱(`useMainCurriculum` / `useDemandCurriculum`)은 완전히 동일한 로직이라 `useDemandCurriculum`이 `useMainCurriculum`을 그대로 재-export합니다.
-  - 업로드 파싱(`useMainUploads` / `useDemandUploads`)은 실제로 다릅니다 — 본조사는 매트릭스형(`그룹::과목` 헤더 조합), 수요조사는 콤마 구분형 응답을 파싱합니다.
+  - 업로드 파싱(`useMainUploads` / `useDemandUploads`)은 실제로 다릅니다 — 본조사는 매트릭스형(`그룹::과목` 헤더 조합), 수요조사는 콤마 구분형 응답을 파싱합니다. **2026-12-25부터 수요조사 탭도 본조사 양식을 읽습니다**: `demand-survey/lib/matrixSurvey.ts`의 `matrixSurveyLayout`이 학생 행의 과목 칸이 선택 표시(1·O 등)뿐일 때만 본조사 양식으로 보고 `findSurveyLayout`(본조사 탭과 같은 머리글 해석)을 씁니다. 과목명이 적힌 기존 양식은 예전 코드 그대로입니다. "1,2학기" 묶음은 수요조사 탭에선 "1~2학기"(사용자 결정)이고, 본조사 탭 통계는 예전부터 "2학기"로 표시됩니다(`parseGroupAndSemester`가 "1,2학기"를 모름 — 손대지 않음).
   - 두 폴더(`main-survey` ↔ `demand-survey`) 사이에서 코드를 옮기거나 재사용하기 전에 반드시 diff로 실제 차이를 먼저 확인하세요. 무분별한 복사·붙여넣기 금지.
 - **`MainSurveyTab`(본조사)은 `DemandSurveyTab`(수요조사)을 복사해서 만들다가 아직 개발이 덜 끝난 상태**입니다. 예를 들어 "엑셀 입력 예시" 모달은 수요조사 쪽엔 실제로 렌더링되지만(`ExampleModal` 컴포넌트), 본조사 쪽은 버튼과 `isExampleModalOpen` state만 있고 모달 자체가 없습니다. 이는 알려진 미완성 상태이지 버그가 아닙니다 — 본조사 기능을 완성할 때 수요조사 쪽 구현을 참고해서 이식하세요.
 
