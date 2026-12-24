@@ -90,6 +90,8 @@ export function parseCurriculumRows(json: unknown[][], activeGrade: GradeKey): P
     let category = String(row[catIdx] || "").replace(/\s+/g, "");
     category = category.replace(/\(역사\/도덕포함\)/g, "").trim();
     const subjectNameRaw = String(row[subjIdx] || "").trim();
+    // 구분~과목 칸이 하나로 병합된 합계 행("학교 지정 과목 교과 편성 학점" 등)은 병합 펼침으로 두 칸이 같아짐
+    if (subjectNameRaw && String(row[typeIdx] ?? "").trim() === subjectNameRaw) continue;
 
     if (
       subjectNameRaw &&
