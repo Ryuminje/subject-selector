@@ -41,14 +41,20 @@ function SolveDialog({ loop, prog, onStop }: { loop: Loop; prog: SolveProgress |
       <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 w-full max-w-md p-6">
         <h3 className="font-bold text-stone-800 text-lg mb-1">배치 계산 중 — {loop.attempt}/{MAX_TRIES}회째 시도</h3>
         <p className="text-xs text-stone-500 mb-4">
-          한 번 시도는 1단계(반드시 지킬 것 위반을 0건으로) → 2단계(위반 0건을 지키며 원칙 어긋남 줄이기)입니다. 출발점을 바꿔 가며 되풀이하고, {MAX_TRIES}번을 다 하거나 위반·원칙 어긋남이 0건이면 멈춥니다. 이미 위반 0건 결과가 있으면 1단계에서 위반을 못 없앤 시도는 바로 버립니다. 중간에 멈추려면 아래 중지를 누르세요.
+          한 번 시도는 1단계(반드시 지킬 것 위반을 0건으로, 정해진 횟수까지) → 2단계(위반을 늘리지 않으며 원칙 어긋남 줄이기 — 1단계에서 위반이 남았으면 그것부터 줄임)입니다. 출발점을 바꿔 가며 되풀이하고, {MAX_TRIES}번을 다 하거나 위반·원칙 어긋남이 0건이면 멈춥니다. 이미 위반 0건 결과가 있으면 1단계에서 위반을 못 없앤 시도는 바로 버립니다. 중간에 멈추려면 아래 중지를 누르세요.
           {loop.lastMs > 0 && <> 지난 시도 {Math.round(loop.lastMs / 1000)}초.</>}
         </p>
         <div className="h-2 bg-stone-100 rounded-full overflow-hidden">
           <div className="h-full bg-violet-500 transition-all" style={{ width: `${pct}%` }} />
         </div>
         <p className="text-sm text-stone-600 mt-1 mb-4">
-          이번 시도 {prog?.phase === 2 ? "2단계(원칙 줄이기)" : "1단계(위반 고치기)"} {pct}%{prog && <> · 이번 시도에서 가장 좋은 배치의 위반 {prog.bestHard}건(계산기 기준)</>}
+          이번 시도 {prog?.phase === 2 ? (prog.bestHard ? "2단계(남은 위반 먼저, 원칙도 함께 줄이기)" : "2단계(원칙 줄이기)") : "1단계(위반 고치기)"} {pct}%
+          {prog && (
+            <>
+              {" "}· 이번 시도에서 가장 좋은 배치: 위반 {prog.bestHard}건(계산기 기준)
+              {prog.phase === 2 && <> · 원칙 어긋남 {prog.bestSoft === undefined ? "세는 중" : <b className="text-amber-700">{prog.bestSoft}건</b>}(검사기 기준)</>}
+            </>
+          )}
         </p>
         <div className={`rounded-xl border px-4 py-3 mb-2 ${loop.best ? (loop.best.hard ? "bg-rose-50 border-rose-200" : "bg-emerald-50 border-emerald-200") : "bg-stone-50 border-stone-200"}`}>
           <p className="text-xs text-stone-500 mb-1">지금까지 가장 좋은 결과{loop.best && ` (${loop.best.attempt ? `${loop.best.attempt}회째` : "기존 결과"}, 검사기 기준)`}</p>
@@ -96,7 +102,13 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
   const checked = useMemo(() => (res ? verify(semUnits, state, classes, res.slots, res.times) : null), [res, semUnits, state, classes]);
 
   const save = (out: SolveOutput, seed: number) =>
-    update((s) => ({ ...s, result: { ...s.result, [sem]: { at: new Date().toISOString(), sig, seed, slots: out.slots, times: out.times, hard: out.hard, soft: out.soft } } }));
+    update((s) => ({ ...s, result: { ...s.result, [sem]: { at: new Date().toISOString(), sig, seed, lastSeed: seed, slots: out.slots, times: out.times, hard: out.hard, soft: out.soft } } }));
+  /** 더 낫지 않아 안 쓴 시도도 번호는 남김 — 다시 계산하면 그다음 번호부터(같은 번호는 같은 결과) */
+  const markTried = (seed: number) =>
+    update((s) => {
+      const r = s.result[sem];
+      return r && (r.lastSeed ?? r.seed) < seed ? { ...s, result: { ...s.result, [sem]: { ...r, lastSeed: seed } } } : s;
+    });
   /** 한 번 시도: Worker로 계산(못 쓰면 화면에서) → done */
   const solveOnce = (input: SolveInput, done: (out: SolveOutput) => void) => {
     try {
@@ -132,7 +144,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     setPicked(null);
     setNote("");
     const base = { units: semUnits, st: state, classes, phase1: PHASE1, iterations: PHASE2 };
-    const start = res?.seed ?? 0; // 다시 누르면 다른 출발점
+    const start = Math.max(res?.seed ?? 0, res?.lastSeed ?? 0); // 다시 누르면 이미 끝낸 번호 다음부터(중지로 버린 시도는 다시 함)
     const L: Loop = { attempt: 0, best: keep, lastMs: 0, stopped: false };
     loopRef.current = L;
     const next = () => {
@@ -149,7 +161,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
           L.best = { ...sc, attempt: L.attempt };
           setUndo((u) => u.filter((x) => x.sem !== sem));
           save(out, seed);
-        }
+        } else markTried(seed);
         const kept = !L.best.attempt;
         if (!L.best.hard && !L.best.soft) finish(kept ? `기존 결과가 이미 위반·원칙 어긋남 0건이라 그대로 둡니다.` : `${L.attempt}번 시도 — 위반·원칙 어긋남이 모두 0건이라 멈췄습니다.`);
         else if (L.attempt >= MAX_TRIES) finish(kept ? `${L.attempt}번 시도했지만 더 나은 결과가 없어 그대로 둡니다(${scoreText(L.best)}).` : `${L.attempt}번 시도를 모두 마쳤습니다. 가장 좋은 결과(${scoreText(L.best)})를 썼습니다.`);

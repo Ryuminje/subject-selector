@@ -902,6 +902,20 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   const two = solve({ units: us, st: { ...sf, assign, sameTime }, classes: cls, seed: 7, phase1: 50_000, iterations: 50_000 }, (p) => phases.push([p.phase, p.bestHard]));
   assert.equal(two.hard, 0);
   assert.ok(phases.some(([ph]) => ph === 2) && phases.every(([ph, h]) => ph === 1 || h === 0), JSON.stringify(phases.slice(0, 5)));
+  // 진행 중에 가장 좋은 배치를 꺼내 봐도(worker가 원칙 어긋남을 세려고) 계산 결과는 그대로, 마지막 best()는 결과와 같음
+  let lastBest: { slots: Record<string, string[]>; times: Record<string, string[]> } | null = null;
+  const peeked = solve({ units: us, st: { ...sf, assign, sameTime }, classes: cls, seed: 7, phase1: 50_000, iterations: 50_000 }, (_, best) => (lastBest = best()));
+  assert.deepEqual([peeked.slots, peeked.times, peeked.hard, peeked.soft], [two.slots, two.times, two.hard, two.soft]);
+  assert.deepEqual([lastBest!.slots, lastBest!.times], [two.slots, two.times]);
+  // worker: 2단계 진행 보고에 검사기로 센 원칙 어긋남(bestSoft)이 붙고, 1단계엔 없음
+  const msgs: { type: string; p?: { phase: number; bestSoft?: number } }[] = [];
+  (globalThis as unknown as { self: object }).self = { postMessage: (m: (typeof msgs)[number]) => msgs.push(m) };
+  await import("./solver.worker");
+  const wIn = { units: us, st: { ...sf, assign, sameTime }, classes: cls, seed: 7, phase1: 50_000, iterations: 50_000 };
+  (globalThis as unknown as { self: { onmessage: (e: { data: typeof wIn }) => void } }).self.onmessage({ data: wIn });
+  const prog = msgs.filter((m) => m.type === "progress").map((m) => m.p!);
+  assert.ok(prog.some((p) => p.phase === 2) && prog.every((p) => (p.phase === 2 ? Number.isInteger(p.bestSoft) && p.bestSoft! >= 0 : p.bestSoft === undefined)), JSON.stringify(prog.slice(0, 3)));
+  assert.equal(msgs.at(-1)!.type, "done");
   // 1단계에서 위반을 못 없애면(9시간 > 칸 6개) quitIfHard 로 2단계 없이 끝남
   const quit: number[] = [];
   const q9 = solve({ units: us9, st: { ...sf, assign, sameTime }, classes: cls, seed: 7, phase1: 20_000, iterations: 50_000, quitIfHard: true }, (p) => quit.push(p.phase));

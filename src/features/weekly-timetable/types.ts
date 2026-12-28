@@ -166,6 +166,7 @@ export interface Placement {
   at: string; // 계산한 때(ISO)
   sig: string; // 계산에 쓴 입력의 지문 — 입력이 바뀌면 "결과가 오래됨"
   seed: number;
+  lastSeed?: number; // 마지막으로 끝낸 시도의 번호 — 다시 계산하면 그다음부터(같은 번호는 같은 결과라 되풀이 안 함). 옛 저장엔 없음 → seed
   slots: Record<string, string[]>; // Unit.key → 칸들(선택 수업은 타임의 칸)
   times: Record<string, string[]>; // `${grade}|${time}` → 칸들
   hard: number; // 반드시 지킬 것 위반 수(계산기 기준)

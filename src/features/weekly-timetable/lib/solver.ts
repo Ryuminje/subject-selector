@@ -7,7 +7,8 @@
 //  - B: 타임 안 구획 수업 1시간(예: 체육/진로). 반→타임은 정해져 있고, 타임의 몇 번째 시간인지만 고름.
 // 방법: 빠듯한 것부터 넣는 첫 배치 → 2단계 담금질(옮기기·맞바꾸기). 반드시 지킬 것 위반은 1건에 HARD 점, 원칙은 중요도(1~10) × 0.4점.
 //  1단계(위반 고치기): 위반만 보고 0이 될 때까지(최대 phase1번). 원칙 변화는 무시 → 위반이 같은 움직임은 늘 받아들여 넓게 돌아다님.
-//  2단계(원칙 줄이기): 위반이 느는 움직임은 사실상 거부하고 낮은 온도로 원칙만 줄임(iterations번).
+//  2단계(원칙 줄이기): 위반이 느는 움직임은 사실상 거부하고 낮은 온도로 원칙을 줄임(iterations번).
+//   1단계 횟수 안에 위반이 0이 안 돼도 2단계로 넘어감(quitIfHard면 그 시도는 버림) — 위반 1건 = HARD점이라 2단계도 남은 위반부터 줄임.
 // 2026-12-20 실제 자료로 OR-Tools CP-SAT와 비교: CP-SAT는 위반 0을 몇 초에 찾지만 원칙 줄이기가 약해(5분에 원칙 36건)
 // 담금질 2단계(원칙 6건)가 나음. CP-SAT 배치에서 출발해도 2단계 결과는 같아 쓰지 않음(경위 HISTORY.md).
 
@@ -31,6 +32,7 @@ export interface SolveProgress {
   total: number;
   best: number;
   bestHard: number;
+  bestSoft?: number; // 가장 좋은 배치의 원칙 어긋남 건수(검사기 기준) — worker가 2단계에서 채움
 }
 export interface SolveOutput {
   slots: Record<string, string[]>; // Unit.key → 칸들
@@ -39,6 +41,7 @@ export interface SolveOutput {
   soft: number;
   ms: number;
 }
+export type Layout = Pick<SolveOutput, "slots" | "times">;
 
 const enum K { L, H, B }
 
@@ -53,7 +56,8 @@ function rng(seed: number) {
   };
 }
 
-export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, shouldStop?: () => boolean): SolveOutput {
+/** onProgress의 best(): 지금까지 가장 좋은 배치(부를 때만 만듦 — 검사기로 세어 보이려는 것) */
+export function solve(inp: SolveInput, onProgress?: (p: SolveProgress, best: () => Layout) => void, shouldStop?: () => boolean): SolveOutput {
   const t0 = Date.now();
   const { st, units } = inp;
   const rand = rng(inp.seed);
@@ -637,6 +641,24 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     if (which) hIdx[e] = v;
     else slot[e] = v;
   };
+  /** 지금 slot·hIdx를 칸 이름으로 */
+  const layout = (): Layout => {
+    const slots: Record<string, string[]> = {};
+    const times: Record<string, string[]> = {};
+    timeKeys.forEach((key, tk) => (times[key] = timeH[tk].map((e) => slotNames[slot[e]])));
+    for (let e = 0; e < E; e++) if (kind[e] !== K.H) (slots[units[evUnit[e]].key] ??= []).push(slotNames[slotOf(e)]);
+    for (const u of units) if (u.time && !u.partial) slots[u.key] = times[`${u.grade}|${u.time}`] ?? [];
+    return { slots, times };
+  };
+  /** 가장 좋은 배치를 잠깐 꺼내 칸 이름으로(돌던 배치는 되돌림) */
+  const bestLayout = () => {
+    const cs = slot.slice();
+    const ci = hIdx.slice();
+    for (let e = 0; e < E; e++) [slot[e], hIdx[e]] = [bestSlot[e], bestIdx[e]];
+    const l = layout();
+    for (let e = 0; e < E; e++) [slot[e], hIdx[e]] = [cs[e], ci[e]];
+    return l;
+  };
   let phase: 1 | 2 = totH > 0 ? 1 : 2;
   let it2 = 0;
   for (let it = 0; phase === 1 || it2 < N; it++) {
@@ -646,7 +668,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     }
     const pi = phase === 1 ? it : it2++;
     if ((pi & 4095) === 0) {
-      onProgress?.({ phase, iter: pi, span: phase === 1 ? N1 : N, total: totH * HARD + totS, best: bestH * HARD + bestS, bestHard: bestH });
+      onProgress?.({ phase, iter: pi, span: phase === 1 ? N1 : N, total: totH * HARD + totS, best: bestH * HARD + bestS, bestHard: bestH }, bestLayout);
       if (shouldStop?.()) break;
     }
     if (totH === 0 && totS === 0) break;
@@ -730,12 +752,9 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   const hard = totH;
 
   // ── 결과 ──
-  const out: SolveOutput = { slots: {}, times: {}, hard, soft: totS, ms: Date.now() - t0 };
-  timeKeys.forEach((key, tk) => (out.times[key] = timeH[tk].map((e) => slotNames[slot[e]])));
-  for (let e = 0; e < E; e++) if (kind[e] !== K.H) (out.slots[units[evUnit[e]].key] ??= []).push(slotNames[slotOf(e)]);
-  for (const u of units) if (u.time && !u.partial) out.slots[u.key] = out.times[`${u.grade}|${u.time}`] ?? [];
+  const out: SolveOutput = { ...layout(), hard, soft: totS, ms: Date.now() - t0 };
   const span = phase === 1 ? N1 : N; // 1단계에서 끝났으면(quitIfHard) 1단계로 보고
-  onProgress?.({ phase, iter: span, span, total: hard * HARD + totS, best: hard * HARD + totS, bestHard: hard });
+  onProgress?.({ phase, iter: span, span, total: hard * HARD + totS, best: hard * HARD + totS, bestHard: hard }, () => out);
   return out;
 }
 
