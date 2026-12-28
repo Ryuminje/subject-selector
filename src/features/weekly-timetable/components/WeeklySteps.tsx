@@ -6,7 +6,7 @@ import { DownloadPreview } from "@/components/ui/DownloadPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
-import { PRINCIPLES, frameSlots, limitOf, slotName, specLabel, specOf, type CustomTime, type LimitGroup, type SameTimeLimit, sameTimeKey, type FixedSpec, type Grade, type Sem, type SemSettings, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
+import { PRINCIPLES, frameSlots, levelOf, limitOf, slotName, specLabel, specOf, type CustomTime, type LimitGroup, type SameTimeLimit, sameTimeKey, type FixedSpec, type Grade, type Sem, type SemSettings, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
 import { crossGroups, crossKey, defaultFirstHalf, hourLabel, makeExtras, parseCustomTime, sortForAssign, subjectKey, unitShares } from "../lib/units";
 import { apinRows, exportApin, exportTemplate, importApin, importHoursTable, importWorkbook, gapKind, type GapReport } from "../lib/excel";
 
@@ -1178,7 +1178,7 @@ function SameTimeCard({ api }: { api: WeeklyApi }) {
             </label>
             <span className="flex items-center gap-1">
               <button className={chip(p.must)} onClick={() => setP((x) => ({ ...x, must: true }))} title="넘으면 위반으로 셈">반드시 지킴</button>
-              <button className={chip(!p.must)} onClick={() => setP((x) => ({ ...x, must: false }))} title="넘으면 원칙 점수로 셈(중요도 높음)">되도록</button>
+              <button className={chip(!p.must)} onClick={() => setP((x) => ({ ...x, must: false }))} title="넘으면 원칙 점수로 셈(중요도 8 정도)">되도록</button>
             </span>
           </div>
           <p className="text-xs text-stone-500 mb-1.5">
@@ -1289,7 +1289,7 @@ export function PrinciplesStep({ api }: { api: WeeklyApi }) {
     <div className={card}>
       <h3 className="font-bold text-stone-800 mb-1">시간표 원칙</h3>
       <CopyOtherSem api={api} keys={["principles"]} what="원칙" />
-      <p className="text-sm text-stone-500 mb-4">다음 단계(배치 계산)에서 씁니다. 다 지킬 수 없으면 중요도가 낮은 원칙부터 양보하고, 그 이유를 숫자로 알려 줍니다.</p>
+      <p className="text-sm text-stone-500 mb-4">다음 단계(배치 계산)에서 씁니다. 다 지킬 수 없으면 중요도가 낮은 원칙부터 양보하고, 그 이유를 숫자로 알려 줍니다. 중요도는 1(낮음)~10(높음)이고, &lsquo;반드시&rsquo;는 어기면 위반으로 셉니다.</p>
       <ul className="divide-y divide-stone-100">
         {PRINCIPLES.map((p) => {
           const v = state.principles[p.key];
@@ -1304,16 +1304,14 @@ export function PrinciplesStep({ api }: { api: WeeklyApi }) {
                 )}
               </label>
               <div className="flex gap-1">
-                {([1, 2, 3] as const).map((w) => (
-                  <button key={w} disabled={!v.on} className={`${chip(v.weight === w && v.on && !v.must)} disabled:opacity-40`} onClick={() => set({ weight: w, must: false })}>
-                    {["낮음", "보통", "높음"][w - 1]}
+                {Array.from({ length: 10 }, (_, i) => i + 1).map((w) => (
+                  <button key={w} disabled={!v.on} className={`${chip(levelOf(v) === w && v.on && !v.must)} !px-0 w-8 disabled:opacity-40`} onClick={() => set({ level: w, must: false })} title={`중요도 ${w}`}>
+                    {w}
                   </button>
                 ))}
-                {p.canMust && (
-                  <button disabled={!v.on} className={`${chip(!!v.must && v.on)} disabled:opacity-40`} onClick={() => set({ must: true })} title="어기면 위반으로 셉니다">
-                    반드시
-                  </button>
-                )}
+                <button disabled={!v.on} className={`${chip(!!v.must && v.on)} disabled:opacity-40`} onClick={() => set({ must: true })} title="어기면 위반으로 셉니다">
+                  반드시
+                </button>
               </div>
               {p.key === "noTriple" && (
                 <label className="flex items-center gap-1.5 text-sm text-stone-600">

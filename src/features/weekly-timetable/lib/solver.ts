@@ -5,13 +5,13 @@
 //    pin(공강·과목 지정) 시간은 그 칸 하나만 domain 으로 가져 움직이지 않는다.
 //  - H: 선택 타임 1시간. 학년 전체 반과 그 타임의 교사 모두가 같은 칸을 씀. 그 학년 어느 반이라도 고정 칸이면 못 놓음.
 //  - B: 타임 안 구획 수업 1시간(예: 체육/진로). 반→타임은 정해져 있고, 타임의 몇 번째 시간인지만 고름.
-// 방법: 빠듯한 것부터 넣는 첫 배치 → 2단계 담금질(옮기기·맞바꾸기). 반드시 지킬 것 위반은 1건에 HARD 점, 원칙은 중요도(1~3)점.
+// 방법: 빠듯한 것부터 넣는 첫 배치 → 2단계 담금질(옮기기·맞바꾸기). 반드시 지킬 것 위반은 1건에 HARD 점, 원칙은 중요도(1~10) × 0.4점.
 //  1단계(위반 고치기): 위반만 보고 0이 될 때까지(최대 phase1번). 원칙 변화는 무시 → 위반이 같은 움직임은 늘 받아들여 넓게 돌아다님.
 //  2단계(원칙 줄이기): 위반이 느는 움직임은 사실상 거부하고 낮은 온도로 원칙만 줄임(iterations번).
 // 2026-12-20 실제 자료로 OR-Tools CP-SAT와 비교: CP-SAT는 위반 0을 몇 초에 찾지만 원칙 줄이기가 약해(5분에 원칙 36건)
 // 담금질 2단계(원칙 6건)가 나음. CP-SAT 배치에서 출발해도 2단계 결과는 같아 쓰지 않음(경위 HISTORY.md).
 
-import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, SAME_TIME_WEIGHT, sameTimeKey, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
+import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, principleScore, SAME_TIME_WEIGHT, sameTimeKey, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
 
 export const HARD = 1000;
 
@@ -77,12 +77,11 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   const allSlots = slotNames.map((_, i) => i);
 
   // ── 원칙 가중치 ──
-  const w = (k: PrincipleKey) => (st.principles[k]?.on ? st.principles[k].weight : 0);
+  const w = (k: PrincipleKey) => (st.principles[k]?.on ? principleScore(st.principles[k]) : 0);
   const W = { triple: w("noTriple"), tco: w("teacherClassOnce"), cso: w("classSubjectOnce"), timeOnce: w("timeOnce"), amPm: w("amPm"), clump: w("noClump"), maxDay: w("teacherMaxDay") };
   // '반드시'로 켠 원칙은 원칙 점수가 아니라 위반으로 셈
   const must = (k: PrincipleKey) => !!(st.principles[k]?.on && st.principles[k].must);
-  const mustCso = must("classSubjectOnce");
-  const mustMaxDay = must("teacherMaxDay");
+  const M = { triple: must("noTriple"), tco: must("teacherClassOnce"), cso: must("classSubjectOnce"), timeOnce: must("timeOnce"), amPm: must("amPm"), clump: must("noClump"), maxDay: must("teacherMaxDay") };
   const dayCap = st.principles.teacherMaxDay?.n ?? 99;
   const lunchBreak = !!st.principles.noTriple?.breakLunch;
 
@@ -343,13 +342,20 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     if (W.maxDay && maxDay[t] === 99)
       for (let d = 0; d < D; d++)
         if (perDay[d] > dayCap) {
-          if (mustMaxDay) hard += perDay[d] - dayCap;
+          if (M.maxDay) hard += perDay[d] - dayCap;
           else soft += W.maxDay * (perDay[d] - dayCap);
         }
-    if (W.triple && !runsOk[t]) soft += W.triple * runs(lunchBreak);
+    if (W.triple && !runsOk[t]) {
+      const n = runs(lunchBreak);
+      if (M.triple) hard += n;
+      else soft += W.triple * n;
+    }
     if (W.tco) {
-      for (const e of tEvents[t]) if (kind[e] !== K.H && !isCol[evClass[e]] && !skipVisit[evSubj[e]] && bump(dayOf[slotOf(e)] * C + evClass[e]) > 1) soft += W.tco;
+      let n = 0;
+      for (const e of tEvents[t]) if (kind[e] !== K.H && !isCol[evClass[e]] && !skipVisit[evSubj[e]] && bump(dayOf[slotOf(e)] * C + evClass[e]) > 1) n++;
       clearDc();
+      if (M.tco) hard += n;
+      else soft += W.tco * n;
     }
     hardPart = hard;
     return soft;
@@ -374,19 +380,22 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
       for (const e of cL[c]) if (bump(dayOf[slot[e]] * NS + evSubj[e]) > 1) n++;
       for (const e of cB[c]) if (bump(dayOf[slotOf(e)] * NS + evSubj[e]) > 1) n++;
       clearDc();
-      if (mustCso) hard += n;
+      if (M.cso) hard += n;
       else soft += W.cso * n;
     }
     if (W.amPm) {
-      // 주 3시간 이상 과목이 오전만·오후만이면 1점
+      // 주 3시간 이상 과목이 오전만·오후만이면 1건
       const am = new Map<number, number>();
       const pm = new Map<number, number>();
       for (const e of cL[c]) {
         const m = isAm(slot[e]) ? am : pm;
         m.set(evSubj[e], (m.get(evSubj[e]) ?? 0) + 1);
       }
-      for (const [s, a] of am) if (a >= 3 && !pm.get(s)) soft += W.amPm;
-      for (const [s, p] of pm) if (p >= 3 && !am.get(s)) soft += W.amPm;
+      let n = 0;
+      for (const [s, a] of am) if (a >= 3 && !pm.get(s)) n++;
+      for (const [s, p] of pm) if (p >= 3 && !am.get(s)) n++;
+      if (M.amPm) hard += n;
+      else soft += W.amPm * n;
     }
     hardPart = hard;
     return soft;
@@ -394,23 +403,35 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
 
   function gradeCost(g: number): number {
     const hs = gH[g];
+    hardPart = 0;
     if (!hs.length) return 0;
     let soft = 0;
+    let hard = 0;
+    const add = (must: boolean, w: number, n: number) => {
+      if (must) hard += n;
+      else soft += w * n;
+    };
     if (W.timeOnce) {
-      for (const e of hs) if (bump(evTk[e] * D + dayOf[slot[e]]) > 1) soft += W.timeOnce;
+      let n = 0;
+      for (const e of hs) if (bump(evTk[e] * D + dayOf[slot[e]]) > 1) n++;
       clearDc();
+      add(M.timeOnce, W.timeOnce, n);
     }
-    if (W.amPm)
+    if (W.amPm) {
+      let n = 0;
       for (let tk = 0; tk < TK; tk++) {
         if (timeGrade[tk] !== g || timeH[tk].length < 2) continue;
         const am = timeH[tk].filter((x) => isAm(slot[x])).length;
-        if (am === 0 || am === timeH[tk].length) soft += W.amPm;
+        if (am === 0 || am === timeH[tk].length) n++;
       }
+      add(M.amPm, W.amPm, n);
+    }
     if (W.clump && clumpGrade[g]) {
       cnt.fill(0);
       for (const e of hs) cnt[slot[e]]++;
-      soft += W.clump * runs();
+      add(M.clump, W.clump, runs());
     }
+    hardPart = hard;
     return soft;
   }
 
@@ -431,6 +452,7 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
   const cCost = new Float64Array(C);
   const cHard = new Float64Array(C);
   const gCost = new Float64Array(4);
+  const gHard = new Float64Array(4);
   const qCost = new Float64Array(Q);
   const qHard = new Float64Array(Q);
   let totH = 0;
@@ -446,7 +468,10 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
       totS += cCost[c] = classCost(c);
       totH += cHard[c] = hardPart;
     }
-    for (let g = 1; g <= 3; g++) totS += gCost[g] = gradeCost(g);
+    for (let g = 1; g <= 3; g++) {
+      totS += gCost[g] = gradeCost(g);
+      totH += gHard[g] = hardPart;
+    }
     for (let q = 0; q < Q; q++) {
       totS += qCost[q] = sameTimeCost(q);
       totH += qHard[q] = hardPart;
@@ -478,13 +503,13 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     oldH = 0;
     affT.forEach((t) => ((s += tCost[t]), (oldH += tHard[t])));
     affC.forEach((c) => ((s += cCost[c]), (oldH += cHard[c])));
-    affG.forEach((g) => (s += gCost[g]));
+    affG.forEach((g) => ((s += gCost[g]), (oldH += gHard[g])));
     affQ.forEach((q) => ((s += qCost[q]), (oldH += qHard[q])));
     return s;
   };
   const newT = new Map<number, [number, number]>();
   const newC = new Map<number, [number, number]>();
-  const newG = new Map<number, number>();
+  const newG = new Map<number, [number, number]>();
   const newQ = new Map<number, [number, number]>();
   let newH = 0;
   const newCost = () => {
@@ -508,8 +533,9 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
     });
     affG.forEach((g) => {
       const v = gradeCost(g);
-      newG.set(g, v);
+      newG.set(g, [v, hardPart]);
       s += v;
+      newH += hardPart;
     });
     affQ.forEach((q) => {
       const v = sameTimeCost(q);
@@ -528,7 +554,10 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress) => void, 
       cCost[c] = v;
       cHard[c] = h;
     });
-    newG.forEach((v, g) => (gCost[g] = v));
+    newG.forEach(([v, h], g) => {
+      gCost[g] = v;
+      gHard[g] = h;
+    });
     newQ.forEach(([v, h], q) => {
       qCost[q] = v;
       qHard[q] = h;

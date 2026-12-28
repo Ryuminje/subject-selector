@@ -152,7 +152,6 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
       for (const [s, v] of Object.entries(m)) perDay.set(dayOf(s), (perDay.get(dayOf(s)) ?? 0) + v.length);
       for (const [d, k] of perDay) if (k > n) soft.teacherMaxDay.push(`${t} ${d}요일 ${k}시간(하루 ${n}시간 넘음)`);
     }
-    must("teacherMaxDay", soft.teacherMaxDay);
   }
   if (on("teacherClassOnce")) {
     const seen = new Map<string, number>();
@@ -176,7 +175,6 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
       for (const [s, subs] of Object.entries(m)) for (const sub of subs) seen.set(`${dayOf(s)}|${sub}`, (seen.get(`${dayOf(s)}|${sub}`) ?? 0) + 1);
       for (const [k, n] of seen) if (n > 1) soft.classSubjectOnce.push(`${c}반 ${k.split("|")[0]}요일 ${k.split("|")[1]} ${n}번`);
     }
-  must("classSubjectOnce", soft.classSubjectOnce);
   if (on("timeOnce"))
     for (const [key, ss] of Object.entries(times)) {
       const seen = new Map<string, number>();
@@ -198,6 +196,7 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
       const busy = new Set(Object.entries(times).filter(([k]) => k.startsWith(`${g}|`)).flatMap(([, ss]) => ss));
       if (busy.size) longRuns(busy, `${g}학년 이동수업`, soft.noClump);
     }
+  for (const p of PRINCIPLES) must(p.key, soft[p.key]);
 
   return { hard, soft, byClass, byTeacher };
 }

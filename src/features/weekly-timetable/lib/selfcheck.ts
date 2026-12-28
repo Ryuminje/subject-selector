@@ -14,7 +14,7 @@ import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
 import { parseClassInfo } from "../../schedule-helper/lib/utils";
 import type { Unit } from "../types";
-import { GONGGANG, defaultYearState, fixedAllows, forSem, frameSlots, limitOf, withSem, notClassVisit, parseSlots, withDefaults, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type WeeklyYearState } from "../types";
+import { GONGGANG, defaultYearState, levelOf, principleScore, fixedAllows, forSem, frameSlots, limitOf, withSem, notClassVisit, parseSlots, withDefaults, type CustomTime, type ExtraSubject, type FixedSt, type Grade, type PrincipleKey, type WeeklyYearState } from "../types";
 
 const d = (subject: string, cat: string, sem1: number, sem2: number, splitWith?: string[]): DesignatedSubject =>
   ({ subject, category: "기초" as DesignatedSubject["category"], detailedCategory: cat, sem1, sem2, ...(splitWith ? { isSplit: true, splitWith } : {}) });
@@ -576,7 +576,13 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   const withRun = solve({ units: only, st: { ...st, limits: { 을: lock } }, classes: cls, seed: 1, iterations: 2000 });
   const noRun = solve({ units: only, st: { ...st, limits: { 을: { ...lock, runsOk: true } } }, classes: cls, seed: 1, iterations: 2000 });
   assert.equal(withRun.hard, 0);
-  assert.equal(withRun.soft - noRun.soft, st.principles.noTriple.weight);
+  assert.equal(withRun.soft - noRun.soft, principleScore(st.principles.noTriple));
+  // 중요도 1~10: 옛 낮음·보통·높음은 2·5·8, 보통(5) 점수는 옛 2점 그대로
+  assert.deepEqual(([1, 2, 3] as const).map((w) => levelOf({ on: true, weight: w })), [2, 5, 8]);
+  assert.equal(levelOf({ on: true, weight: 1, level: 10 }), 10);
+  assert.equal(principleScore({ on: true, weight: 2 }), 2);
+  const hi = solve({ units: only, st: { ...st, principles: { ...st.principles, noTriple: { on: true, weight: 2, level: 10 } }, limits: { 을: lock } }, classes: cls, seed: 1, iterations: 2000 });
+  assert.equal(hi.soft - noRun.soft, 4); // 10 × 0.4
   // 반드시: 위반으로
   const sm = { ...st, principles: { ...st.principles, classSubjectOnce: { on: true, weight: 2 as const, must: true } } };
   const vm = verify(us, sm, cls, slots, {});
@@ -602,6 +608,24 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   const tu: Unit[] = [{ key: "2|1|물리학|A·2-1", grade: 2, sem: 1, kind: "선택", subject: "물리학", category: "", target: "A·2-1", hours: 3, time: "A", col: "2-1" }];
   assert.equal(verify(tu, st, { 1: 0, 2: 1, 3: 0 } as Record<Grade, number>, { [tu[0].key]: ["월1", "월2", "월3"] }, { "2|A": ["월1", "월2", "월3"] }).soft.noClump.length, 0);
   assert.equal(verify([...tu, { ...us[0], key: "2|1|국어|2-1", grade: 2, target: "2-1" }], st, { 1: 0, 2: 1, 3: 0 } as Record<Grade, number>, { [tu[0].key]: ["월1", "월2", "월3"], "2|1|국어|2-1": ["화1", "화2"] }, { "2|A": ["월1", "월2", "월3"] }).soft.noClump.length, 1);
+  // 모든 원칙에 반드시: 검사기는 위반으로, 계산기는 hard로
+  const mustOf = (k: PrincipleKey) => ({ ...st, principles: { ...st.principles, [k]: { ...st.principles[k], must: true } } });
+  const vt = verify(us, mustOf("noTriple"), cls, slots, {});
+  assert.equal(vt.soft.noTriple.length, 0);
+  assert.ok(vt.hard.some((h) => h.text.includes("반드시: 교사 3시간 이상 연속 금지")), JSON.stringify(vt.hard));
+  const mustRun = solve({ units: only, st: { ...mustOf("noTriple"), limits: { 을: lock } }, classes: cls, seed: 1, iterations: 2000 });
+  assert.equal(mustRun.hard, 1); // 월4~월6에 묶여 피할 수 없음
+  assert.equal(withRun.soft - mustRun.soft, principleScore(st.principles.noTriple));
+  // 학년 단위 원칙(같은 타임 하루 한 번): 하루뿐인 틀에 타임 2시간 → 반드시면 위반 1
+  const one = { ...st, frame: { ...st.frame, days: ["월"], periods: { 월: 6 } } };
+  const tu2: Unit[] = [{ ...tu[0], hours: 2 }];
+  const c2 = { 1: 0, 2: 1, 3: 0 } as Record<Grade, number>;
+  const tOnce = { ...one, principles: { ...one.principles, timeOnce: { ...one.principles.timeOnce, must: true } } };
+  const soft1 = solve({ units: tu2, st: one, classes: c2, seed: 1, iterations: 2000 });
+  const hard1 = solve({ units: tu2, st: tOnce, classes: c2, seed: 1, iterations: 2000 });
+  assert.equal(soft1.hard, 0);
+  assert.equal(hard1.hard, 1);
+  assert.ok(verify(tu2, tOnce, c2, hard1.slots, hard1.times).hard.some((h) => h.text.includes("반드시: 같은 타임은 하루 한 번")));
 
   // 점검: 주 6시간 과목은 5일에 하루 한 번 불가 — 반드시면 '불가'
   const big = [u("영어", 2, 6, "병")];

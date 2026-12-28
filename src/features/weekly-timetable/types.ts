@@ -92,7 +92,7 @@ export interface SameTimeLimit {
   must: boolean; // true = 반드시 지킴(어기면 위반), false = 되도록(원칙 점수)
 }
 export const sameTimeKey = (grade: Grade, subject: string) => `${grade}|${subject}`;
-/** "되도록" 묶음을 넘긴 수업 1개의 원칙 점수(원칙 중요도 최대와 같음) */
+/** "되도록" 묶음을 넘긴 수업 1개의 원칙 점수(원칙 중요도 7.5와 같음 — principleScore 참고) */
 export const SAME_TIME_WEIGHT = 3;
 
 /** 교사 한 명의 실제 제한 = 자기 제한 + 든 묶음들(불가 칸은 합침, 하루 최대는 가장 작은 값) */
@@ -108,8 +108,9 @@ export function limitOf(st: Pick<WeeklyYearState, "limits" | "limitGroups">, t: 
 export type PrincipleKey = "noTriple" | "teacherMaxDay" | "teacherClassOnce" | "classSubjectOnce" | "timeOnce" | "amPm" | "noClump";
 export interface Principle {
   on: boolean;
-  weight: 1 | 2 | 3; // 낮음·보통·높음
-  must?: boolean; // 반드시 지킴(어기면 위반) — canMust 원칙만
+  weight: 1 | 2 | 3; // 옛 낮음·보통·높음 — level이 없을 때만 읽음
+  level?: number; // 중요도 1~10(2026-12-28~)
+  must?: boolean; // 반드시 지킴(어기면 위반)
   n?: number; // teacherMaxDay: 하루 최대 시간
   breakLunch?: boolean; // noTriple: 점심에서 끊어 셈
 }
@@ -192,11 +193,16 @@ export function fixedAllows(st: FixedSt, grade: Grade, cls: number, s: string, s
 export const specLabel = (sp: FixedSpec) =>
   sp.kind === "창체" ? sp.label?.trim() || "창체" : sp.kind === "공강" ? GONGGANG : sp.kind === "과목" ? sp.subject || "과목 지정" : "고정 칸";
 
-export const PRINCIPLES: { key: PrincipleKey; label: string; hint: string; canMust?: boolean }[] = [
+/** 중요도 1~10. 옛 저장값(낮음·보통·높음)은 2·5·8 */
+export const levelOf = (p?: Principle) => p?.level ?? ({ 1: 2, 2: 5, 3: 8 } as const)[p?.weight ?? 2] ?? 5;
+/** 계산기 점수. × 0.4라 보통(5)이 옛 2점과 같음 — 담금질 온도·SAME_TIME_WEIGHT(3점)를 다시 맞추지 않으려고 */
+export const principleScore = (p?: Principle) => (levelOf(p) * 2) / 5;
+
+export const PRINCIPLES: { key: PrincipleKey; label: string; hint: string }[] = [
   { key: "noTriple", label: "교사 3시간 이상 연속 금지", hint: "" },
-  { key: "teacherMaxDay", label: "교사 하루 최대 시간", hint: "④에서 교사마다 따로 정한 하루 최대는 반드시 지킵니다.", canMust: true },
+  { key: "teacherMaxDay", label: "교사 하루 최대 시간", hint: "④에서 교사마다 따로 정한 하루 최대는 반드시 지킵니다." },
   { key: "teacherClassOnce", label: "교사가 하루에 같은 반 두 번 금지", hint: "두 과목을 같은 반에 가르쳐도 하루 한 번만 들어갑니다. 공강·진로는 세지 않습니다." },
-  { key: "classSubjectOnce", label: "한 반에 같은 과목은 하루 한 번", hint: "", canMust: true },
+  { key: "classSubjectOnce", label: "한 반에 같은 과목은 하루 한 번", hint: "" },
   { key: "timeOnce", label: "같은 타임은 하루 한 번", hint: "선택과목 타임(A~)이 하루에 두 번 나오지 않게 합니다." },
   { key: "amPm", label: "오전·오후 균형", hint: "타임마다 오전·오후를 섞고, 시수가 많은 과목은 오전·오후 모두에 둡니다." },
   { key: "noClump", label: "요일·교시 몰림 금지", hint: "이동수업 3시간 연속 같은 몰림을 피합니다. 반 수업을 옮길 수 없는 학년(모든 칸이 타임·고정)은 세지 않습니다." },

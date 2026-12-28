@@ -2,7 +2,7 @@
 // 후보마다 결과에 미리 적용해 독립 검사기(verify)로 다시 세어 새 위반·원칙 변화를 붙인다.
 // 수업 종류: L 반 수업 한 시간 / B 구획 수업 한 시간(그 타임 안에서만) / T 학년 선택 타임 한 시간(학년 전체가 같이 움직임).
 
-import { PRINCIPLES, SAME_TIME_WEIGHT, frameSlots, type Grade, type Placement, type PrincipleKey, type Unit } from "../types";
+import { PRINCIPLES, SAME_TIME_WEIGHT, frameSlots, principleScore, type Grade, type Placement, type PrincipleKey, type Unit } from "../types";
 import { verify } from "./verify";
 
 type St = Parameters<typeof verify>[1];
@@ -91,7 +91,7 @@ export function candidates(units: Unit[], st: St, classes: Record<Grade, number>
       const d = v.soft[pr.key].length - base.soft[pr.key].length;
       if (d) {
         soft[pr.key] = d;
-        softDelta += d * (st.principles[pr.key]?.weight ?? 1);
+        softDelta += d * principleScore(st.principles[pr.key]);
       }
     }
     const dq = v.soft.sameTime.length - base.soft.sameTime.length;
