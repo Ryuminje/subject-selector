@@ -8,7 +8,7 @@ import { applyFixed, buildUnits, makeExtras, parseCustomTime, parseShares, prech
 import { solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
-import { buildExport, cellText, classRowWorkbook, sheet1Workbook, shortName, timetableWorkbook, tooLong, twoRowWorkbook } from "./export";
+import { apinTeacherWorkbook, buildExport, cellText, classRowWorkbook, sheet1Workbook, shortName, timetableWorkbook, tooLong, twoRowWorkbook } from "./export";
 import { apinRows, importApin, importHoursTable, importWorkbook } from "./excel";
 import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
@@ -197,6 +197,36 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.deepEqual(rows[7], ["", "", "", "3-1", "3-1", "", "", "", "", "", ""]); // 선택은 교실 이름이 아니라 칸
   assert.deepEqual(rows[8].slice(0, 4), [3, "가", "", "수학"]);
   assert.equal(rows.length, 10);
+
+  // 압핀용 전체교사시간표: 모든 반 같은 창체 칸(화1)은 열 없음, 교사마다 세 줄, 압핀 글자, 빈 칸 채우기 교사는 맨 끝
+  const d2 = buildExport(us, st, res, { 1: 2, 2: 0, 3: 2 }); // 3-2반은 A타임 수업이 없어 빈 칸 줄
+  assert.deepEqual(d2.apinTeachers, ["갑", "을", "가", "A공강"]);
+  const aw = apinTeacherWorkbook(d2, st.frame, "2026 학년도", "학교").Sheets["전체 교사 시간표"];
+  const ar = XLSX.utils.sheet_to_json<(string | number)[]>(aw, { header: 1, defval: "" });
+  assert.deepEqual(ar[2], ["번호", "교사", "월", "월", "월", "화", "시수", "교사", "담임", "비고"]);
+  assert.deepEqual(ar[3], ["", "", 1, 2, 3, 2, "", "", "", ""]);
+  assert.deepEqual(ar[4], [1, "갑", "국어", "", "Z공강", "국어", 3, "갑", "1-2", ""]); // 공강은 Z공강, 시수에 셈
+  assert.deepEqual(ar[5], ["", "", "1-1", "", "1-2", "1-1", "", "", "", ""]);
+  assert.ok(ar[6].every((x) => x === ""));
+  assert.deepEqual(ar[7], [2, "을", "", "A매체의", "A매체의", "", 2, "을", "", ""]); // 선택은 타임 + 띄어쓰기 뺀 앞 3글자
+  assert.deepEqual(ar[13], [4, "A공강", "", "AAA", "AAA", "", 2, "A공강", "", ""]);
+  assert.deepEqual(ar[14].slice(2, 6), ["", "3-2", "3-2", ""]);
+  assert.equal(ar.length, 17); // 4 + 교사 4 × 3 + 닫는 줄
+  assert.equal(aw["C5"].s.font.name, "바탕체");
+  assert.equal(aw["C5"].s.border.top.style, "thin");
+  assert.equal(aw["C16"].s.border.bottom.style, "thin"); // 마지막 교사 빈 줄은 굵은 아래 선
+  assert.equal(aw["C7"].s.border.bottom.style, "hair");
+  assert.ok(aw["!merges"]!.some((m) => XLSX.utils.encode_range(m) === "A5:A7"));
+  assert.deepEqual(aw["!rows"]!.slice(4, 7).map((x) => x.hpt), [29, 16, 17]);
+  // 지정은 띄어쓰기 포함 앞 4글자에서 띄어쓰기 뺌(독서와 작문 → 독서와), 선택은 띄어쓰기 뺀 앞 3글자(법과 사회 → D법과사)
+  const pu = [
+    { key: "k1", grade: 2, sem: 1, kind: "지정", subject: "독서와 작문", category: "국어", target: "2-1", cls: 1, hours: 1 },
+    { key: "k2", grade: 2, sem: 1, kind: "선택", subject: "법과 사회", category: "사회", target: "D·2-1", time: "D", col: "2-1", hours: 1 },
+    { key: "k3", grade: 2, sem: 1, kind: "지정", subject: "과학탐구실험1", category: "과학", target: "2-1", cls: 1, hours: 1 },
+  ] as Unit[];
+  const pd = buildExport(pu, { ...st, assign: { k1: "병", k2: "병", k3: "병" } }, { slots: { k1: ["월1"], k2: ["월2"], k3: ["월3"] }, times: { "2|D": ["월2"] } }, { 1: 0, 2: 1, 3: 0 });
+  assert.deepEqual(["월1", "월2", "월3"].map((s) => pd.apinRow.병[s][0].top), ["독서와", "D법과사", "과학탐구"]);
+  assert.deepEqual(pd.apinTeachers, ["병"]);
 
   // 전체 학반 시간표: 기준 반 + 기준 반에 없는 선택 칸(3-2·특별실) 줄, 빈 칸은 비움, 교사는 앞 2글자(겹치면 3글자)
   const extra = [
@@ -810,6 +840,14 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.equal(back.assign[au[8].key], "병");
   assert.deepEqual(back.guessed, []);
   assert.equal(back.unmatched.length, 7); // 공강 줄·빈 칸 줄(B공강 1, G공강 5)은 올리기에서 넣지 않음
+
+  // 줄임말로: 과목 칸만 ⑦ 줄임말(타임 글자 없이, 없으면 기본값 — 선택은 앞 3글자), 줄·시간은 그대로.
+  // 두 과목 줄임말이 같아도(화언) 같은 교사·같은 번호 줄로 합치지 않음
+  const ra = apinRows(au, as, 1, { 1: 2, 2: 1, 3: 3 }, { "화법과 언어": "화언", 기하: "화언", 국어: " 국 " });
+  assert.equal(ra.aoa.length, r.aoa.length);
+  ra.aoa.forEach((row, i) => assert.deepEqual([row[0], ...row.slice(2)], [r.aoa[i][0], ...r.aoa[i].slice(2)]));
+  const sub = new Map(r.aoa.slice(2, -1).map((x, i) => [String(x[1]), String(ra.aoa[i + 2][1])]));
+  assert.deepEqual(Object.fromEntries(sub), { [GONGGANG]: GONGGANG, 국어: "국", "화법과 언어": "화언", 기하: "화언", 논술: "논술", "확률과 통계": "확률과", BB: "BB", GG: "GG" });
 
   // 빈 칸은 기준 반만: 기준 반 2개, 선택 칸 3-4가 있어도 3-3은 채우지 않음
   const bu: Unit[] = [U(3, "선택", "기하", "A·3-1", 4, { time: "A", col: "3-1" }), U(3, "선택", "기하", "A·3-4", 4, { time: "A", col: "3-4" })];

@@ -5,6 +5,7 @@ import * as XLSX from "xlsx-js-style";
 import { saveWorkbook } from "../../../lib/saveWorkbook"; // 상대 경로: selfcheck(jiti)가 @/ 별칭을 못 읽음
 import { parseSlots, type CustomTime, type Grade, type Sem, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
 import { hourLabel, sortForAssign, teacherOrder, unitKey, unitShares } from "./units";
+import { shortName } from "./export";
 
 const thin = { style: "thin", color: { rgb: "A8A29E" } };
 const border = { top: thin, bottom: thin, left: thin, right: thin };
@@ -260,9 +261,11 @@ export interface ApinRows {
   numbered: string[]; // 번호 없이 시간으로 나눈 것에 번호를 붙인 수업
 }
 
-export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem, classes: Record<Grade, number>): ApinRows {
+/** abbr를 주면 과목 칸에 ⑦ 두 줄 시간표 줄임말(타임 글자 없이). 줄은 원래 과목명으로 나눠 줄임말이 같아도 안 합침 */
+export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem, classes: Record<Grade, number>, abbr?: Record<string, string>): ApinRows {
   const us = units.filter((u) => u.sem === sem);
   const nCols = { ...classes };
+  const shown = new Map(us.map((u) => [u.subject, abbr ? shortName({ ...u, time: "" }, abbr) : u.subject]));
   const rows = new Map<string, { teacher: string; subject: string; label: string; cells: Map<string, number>; order: number }>();
   const add = (teacher: string, subject: string, label: string, g: Grade, k: number, h: number, order: number) => {
     const key = `${teacher}|${subject}|${label}`;
@@ -370,7 +373,7 @@ export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem
       a.label.localeCompare(b.label, "ko", { numeric: true }))
     .map((r) => {
       const hs = cols.map((c) => r.cells.get(c) ?? 0);
-      return [r.teacher, r.subject, r.label, ...hs.map((h) => h || ""), hs.reduce((a, b) => a + b, 0)];
+      return [r.teacher, shown.get(r.subject) ?? r.subject, r.label, ...hs.map((h) => h || ""), hs.reduce((a, b) => a + b, 0)];
     });
   const sums = cols.map((_, i) => body.reduce((a, r) => a + (Number(r[3 + i]) || 0), 0));
   const total: (string | number)[] = ["계", "", "", ...sums, sums.reduce((a, b) => a + b, 0)];

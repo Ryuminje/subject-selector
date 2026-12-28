@@ -25,6 +25,8 @@ export interface ExportData {
   // 두 줄 시간표(교사마다 과목 줄·반 줄)
   twoRow: Tables; // 교사 → 칸 → {top: 줄임말, bottom: 반·칸}
   teachers: string[]; // 교과(군) 순(편성표에 처음 나온 순) → 이름 순
+  apinRow: Tables; // 압핀용 전체교사시간표: 교사(빈 칸 채우기 "A공강" 포함) → 칸 → {top: 압핀 글자, bottom: 반·칸}
+  apinTeachers: string[]; // teachers 순, 빈 칸 채우기 교사는 맨 끝(타임 순)
   common: Map<string, string>; // 모든 반이 같은 창체인 칸 → 모든 교사 줄에 적을 이름(목5 창체, 목7 공강 등)
   homeroomOf: Record<string, string>; // 교사 → 담임 반
   noteOf: Record<string, string>; // 교사 → 비고(직책 + 교사 묶음의 비고 말, 여럿이면 "부장·학년부")
@@ -138,6 +140,33 @@ export function buildExport(units: Unit[], st: St, res: Pick<Placement, "slots" 
   }
   const teachers = Object.keys(twoRow).sort(teacherOrder(units, teacherOf));
 
+  // 압핀용 전체교사시간표(2026-12-28 학교 양식에서 짐작한 규칙 — 실제 과목명 97개 중 95개가 맞고 나머지 2개는 빈 칸 줄):
+  // 선택·공강은 타임 글자(공강은 Z) + 띄어쓰기 뺀 앞 3글자, 나머지는 띄어쓰기 포함 앞 4글자에서 띄어쓰기 뺌.
+  // 기준 반의 타임 칸 중 수업이 없는 시간은 "A공강" 교사 줄에 "AAA"(압핀 시수표의 빈 칸 줄 "A공강 | AA | A"와 같은 것)
+  const apinName = (u: Unit) =>
+    u.kind === "선택" || u.kind === "공강"
+      ? `${u.kind === "공강" ? "Z" : (u.time ?? "")}${[...u.subject.replace(/\s/g, "")].slice(0, 3).join("")}`
+      : [...u.subject].slice(0, 4).join("").replace(/\s/g, "");
+  const apinRow: Tables = {};
+  for (const u of units) {
+    const t = teacherOf(u);
+    if (t) for (const s of res.slots[u.key] ?? []) add(apinRow, t, s, { top: apinName(u), bottom: u.kind === "선택" ? (u.col ?? u.target) : u.target });
+  }
+  const gapTeachers = new Set<string>();
+  for (const [key, ss] of Object.entries(res.times)) {
+    const [g, T] = key.split("|");
+    const grade = Number(g) as Grade;
+    for (let k = 1; k <= (classes[grade] ?? 0); k++) {
+      const col = `${grade}-${k}`;
+      const used = new Set(units.filter((u) => u.grade === grade && u.time === T && u.col === col).flatMap((u) => res.slots[u.key] ?? [])); // 교사 없는 수업도 칸을 차지
+      for (const s of ss.filter((s) => !used.has(s))) {
+        gapTeachers.add(`${T}공강`);
+        add(apinRow, `${T}공강`, s, { top: T.repeat(3), bottom: col });
+      }
+    }
+  }
+  const apinTeachers = [...teachers, ...[...gapTeachers].sort()];
+
   // 전체 학반 시간표: 반 수업·구획은 그 반 줄, 선택 분반은 그 칸(교실) 줄 — 기준 반에 없는 칸(3-10, 특별실)은 줄을 더 만듦.
   // 교사 이름은 앞 2글자, 앞 2글자가 같은 교사가 있으면 3글자
   const allTeachers = [...new Set(units.map(teacherOf).filter(Boolean))];
@@ -187,7 +216,7 @@ export function buildExport(units: Unit[], st: St, res: Pick<Placement, "slots" 
     const note = [pick !== "group" ? role : "", pick !== "role" ? group : ""].filter(Boolean).join("·");
     if (note) noteOf[t] = note;
   }
-  return { byGrade, byTeacher, byRoom, sheet1, noTeacher, fixed, twoRow, teachers, common, homeroomOf, noteOf, noteConflicts, names: [...names.values()], classRows, homeroom: st.homeroom ?? {} };
+  return { byGrade, byTeacher, byRoom, sheet1, noTeacher, fixed, twoRow, teachers, apinRow, apinTeachers, common, homeroomOf, noteOf, noteConflicts, names: [...names.values()], classRows, homeroom: st.homeroom ?? {} };
 }
 
 // ── 엑셀 ────────────────────────────────────────────
@@ -380,6 +409,89 @@ export function twoRowWorkbook(data: ExportData, frame: WeeklyFrame, title: stri
   return wb;
 }
 
+/**
+ * 압핀용 전체교사시간표: 학교가 준 압핀 양식(2026-12-28) 모양 — 바탕체 10pt, 교사마다 과목 줄·반 줄·빈 줄,
+ * 오른쪽 시수·교사·담임·비고. 모든 반이 같은 창체인 칸(목5~7 등)은 열을 만들지 않음. 1행 제목, 2행 학년도·학교, 3행 요일, 4행 교시.
+ * ponytail: 인쇄 배율(양식 67%)·용지는 xlsx-js-style이 못 써서 빼고 여백·반복 행열만 맞춤
+ */
+export function apinTeacherWorkbook(data: ExportData, frame: WeeklyFrame, yearText: string, school: string): XLSX.WorkBook {
+  const slots = frameSlots(frame).filter((s) => !data.common.has(s));
+  const n = slots.length;
+  const last = n + 5;
+  const ws: XLSX.WorkSheet = {};
+  const merges: XLSX.Range[] = [];
+  const thin = { style: "thin", color: { rgb: "000000" } };
+  const hair = { style: "hair", color: { rgb: "000000" } };
+  const dayStart = new Set(slots.map((s, j) => (j === 0 || s.replace(/\d+$/, "") !== slots[j - 1].replace(/\d+$/, "") ? j + 2 : -1)));
+  // 열마다 왼쪽·오른쪽 선: 번호|교사‖칸(요일 경계 가는 선)…‖시수‖교사|담임|비고‖
+  const side = (c: number) => ({
+    left: c === 0 || c === 2 || dayStart.has(c) || c === n + 2 || c === n + 3 ? thin : hair,
+    right: c === 1 || c === n + 1 || c === n + 2 || c === last ? thin : hair,
+  });
+  const put = (r: number, c: number, v: string | number, s: object) => (ws[XLSX.utils.encode_cell({ r, c })] = { v, t: typeof v === "number" ? "n" : "s", s });
+  const font = (sz = 10) => ({ name: "바탕체", sz });
+  const merge = (r1: number, c1: number, r2: number, c2: number) => merges.push({ s: { r: r1, c: c1 }, e: { r: r2, c: c2 } });
+
+  put(0, 0, "전체 교사 시간표", { font: font(11), alignment: { horizontal: "center", vertical: "center", wrapText: true } });
+  merge(0, 0, 0, last);
+  const split = Math.floor((last + 1) / 2);
+  for (let c = 0; c <= last; c++) put(1, c, c === 0 ? yearText : c === split ? school : "", { font: font(), alignment: { horizontal: c < split ? "left" : "right", vertical: "center", wrapText: true }, border: { bottom: thin } });
+  merge(1, 0, 1, split - 1);
+  merge(1, split, 1, last);
+  const head = (r: number, c: number, v: string | number) =>
+    put(r, c, v, { font: font(), alignment: { horizontal: "center", vertical: "center", wrapText: true }, border: { ...side(c), ...(r === 2 ? { top: thin, bottom: hair } : { top: hair, bottom: thin }) } });
+  for (const [c, label] of [[0, "번호"], [1, "교사"], [n + 2, "시수"], [n + 3, "교사"], [n + 4, "담임"], [n + 5, "비고"]] as const) {
+    head(2, c, label);
+    head(3, c, "");
+    merge(2, c, 3, c);
+  }
+  slots.forEach((s, j) => {
+    head(2, j + 2, s.replace(/\d+$/, ""));
+    head(3, j + 2, Number(/\d+$/.exec(s)![0]));
+  });
+  for (const d of frame.days) {
+    const cs = slots.flatMap((s, j) => (s.replace(/\d+$/, "") === d ? [j + 2] : []));
+    if (cs.length > 1) merge(2, cs[0], 2, cs.at(-1)!);
+  }
+
+  const T = data.apinTeachers;
+  T.forEach((t, i) => {
+    const r = 4 + i * 3;
+    const cells = slots.map((s) => data.apinRow[t]?.[s] ?? []);
+    const body = (rr: number, c: number, v: string | number, fill?: string) =>
+      put(rr, c, v, {
+        font: font(),
+        alignment: { vertical: "center", wrapText: true },
+        ...(fill ? { fill: { fgColor: { rgb: fill } } } : {}),
+        border: { ...side(c), ...(rr === r ? { top: thin } : {}), ...(rr === r + 2 ? { bottom: i === T.length - 1 ? thin : hair } : {}) },
+      });
+    const lead: (string | number)[] = [i + 1, t];
+    lead.forEach((v, c) => [0, 1, 2].forEach((k) => body(r + k, c, k ? "" : v)));
+    cells.forEach((cs, j) => {
+      const fill = cs.length > 1 ? "FECACA" : undefined; // 겹침
+      body(r, j + 2, cs.map((c) => c.top).join("/"), fill);
+      body(r + 1, j + 2, cs.map((c) => c.bottom).join("/"), fill);
+      body(r + 2, j + 2, "", fill);
+    });
+    const tail: (string | number)[] = [cells.reduce((a, cs) => a + cs.length, 0), t, data.homeroomOf[t] ?? "", data.noteOf[t] ?? ""];
+    tail.forEach((v, k) => [0, 1, 2].forEach((x) => body(r + x, n + 2 + k, x ? "" : v)));
+    for (const c of [0, 1, n + 2, n + 3, n + 4, n + 5]) merge(r, c, r + 2, c);
+  });
+  const end = 4 + T.length * 3; // 표를 닫는 줄(양식과 같음)
+  for (let c = 0; c <= last; c++) put(end, c, "", { font: font(), border: { top: thin } });
+  merge(end, 0, end, last);
+
+  ws["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: end, c: last } });
+  ws["!merges"] = merges;
+  ws["!cols"] = [{ width: 3.08 }, { width: 8.08 }, ...slots.map(() => ({ width: 5.33 })), { width: 3.08 }, { width: 8.08 }, { width: 5.58 }, { width: 8.08 }];
+  ws["!rows"] = [{ hpt: 18 }, { hpt: 16 }, { hpt: 16 }, { hpt: 16 }, ...T.flatMap(() => [{ hpt: 29 }, { hpt: 16 }, { hpt: 17 }]), { hpt: 17 }];
+  ws["!margins"] = { left: 0.7874015748, right: 0.1968503937, top: 0.7874015748, bottom: 0.1968503937, header: 0, footer: 0 };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "전체 교사 시간표");
+  wb.Workbook = { Names: [{ Name: "_xlnm.Print_Titles", Sheet: 0, Ref: "'전체 교사 시간표'!$A:$B,'전체 교사 시간표'!$1:$4" }] };
+  return wb;
+}
+
 /** 학반 줄 순서: 기준 반(학년-번호)은 번호 순, 그 밖의 칸(특별실)은 뒤에 이름 순 */
 const classOrder = (a: string, b: string) => {
   const n = (s: string) => (/^\d-\d+$/.test(s) ? Number(s.split("-")[1]) : Infinity);
@@ -471,4 +583,5 @@ export const fileNames = (year: number, sem: Sem) => ({
   timetable: `${year}학년도 ${sem}학기 시간표(반·교사·교실).xlsx`,
   sheet1: `${year}학년도 ${sem}학기 교체 도우미 시트1.xlsx`,
   twoRow: `${year}학년도 ${sem}학기 전체 교사 시간표(두 줄).xlsx`,
+  apin: `${year}학년도 ${sem}학기 압핀용 전체교사시간표.xlsx`,
 });
