@@ -11,6 +11,7 @@ import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
 import { PRINCIPLES, fixedOf, specLabel, specOf, type Grade, type NoteChoice, type Placement, type Sem } from "../types";
 import { inputSig, solve, type SolveInput, type SolveOutput, type SolveProgress } from "../lib/solver";
 import { verify } from "../lib/verify";
+import { apinRows, exportApin } from "../lib/excel";
 import { apinTeacherWorkbook, buildExport, classRowWorkbook, fileNames, sheet1Workbook, timetableWorkbook, tooLong, twoRowWorkbook } from "../lib/export";
 import { schoolName } from "@/config/hub";
 import { candidates, cellsFor, pickLabel, samePick, type Candidate, type Picked } from "../lib/manual";
@@ -186,7 +187,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
   };
 
   const exp = useMemo(() => (res ? buildExport(semUnits, state, res, classes) : null), [res, semUnits, state, classes]);
-  const download = (kind: "timetable" | "sheet1" | "twoRow" | "classRow" | "apin") => {
+  const download = (kind: "timetable" | "sheet1" | "twoRow" | "classRow" | "apin" | "apinHours") => {
     if (!exp || !checked || !res) return;
     const warn = [
       checked.hard.length ? `반드시 지킬 것 위반이 ${checked.hard.length}건 남아 있습니다.` : "",
@@ -200,6 +201,8 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
     const names = fileNames(workYear, sem);
     if (kind === "timetable") saveWorkbook(timetableWorkbook(exp, state.frame), names.timetable);
     else if (kind === "classRow") saveWorkbook(classRowWorkbook(exp, state.frame, `${workYear}학년도 ${sem}학기 전체 학반 시간표`, `${workYear} 학년도 ${sem}학기`, schoolName), names.classRow);
+    // 압핀 시수표: 나눠 맡은 수업의 시간 번호를 이 배치의 칸에 맞춤(압핀에 압핀용 전체교사시간표와 함께 넣는 용도)
+    else if (kind === "apinHours") exportApin(apinRows(api.units, api.state.assign, sem, classes, undefined, res), `${workYear}학년도 ${sem}학기 압핀 시수표(배치 순서).xlsx`);
     else if (kind === "apin") saveWorkbook(apinTeacherWorkbook(exp, state.frame, `${workYear} 학년도`, schoolName), names.apin);
     else if (kind === "twoRow") saveWorkbook(twoRowWorkbook(exp, state.frame, `${workYear}학년도 ${sem}학기 전체 교사 시간표`, `${workYear} 학년도 ${sem}학기`, schoolName), names.twoRow);
     else saveWorkbook(sheet1Workbook(exp, state.frame, `${workYear}학년도 ${sem}학기 시간표 — 시간표 작성 탭에서 만듦`), names.sheet1);
@@ -428,17 +431,27 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
                   <Download className="w-4 h-4" />전체 교사 시간표(두 줄)
                 </button>
               </DownloadPreview>
-              <DownloadPreview run={() => download("apin")} desc="압핀 양식 모양(교사마다 과목·반·빈 줄)의 전체 교사 시간표입니다. 과목은 압핀처럼 줄여 적습니다">
-                <button onClick={() => download("apin")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
-                  <Download className="w-4 h-4" />압핀용 전체교사시간표
-                </button>
-              </DownloadPreview>
               <DownloadPreview run={() => download("classRow")}>
                 <button onClick={() => download("classRow")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
                   <Download className="w-4 h-4" />전체 학반 시간표
                 </button>
               </DownloadPreview>
-              <span className="text-xs text-stone-500">시트1은 내려받기만 합니다. 교체 도우미 관리자 화면의 &lsquo;시간표 업로드&rsquo;로 직접 올리세요. 압핀용 전체교사시간표는 과목을 압핀처럼 줄여 적고(줄임말 안 씀), 인쇄 배율은 인쇄할 때 맞추세요.</span>
+              <span className="text-xs text-stone-500">시트1은 내려받기만 합니다. 교체 도우미 관리자 화면의 &lsquo;시간표 업로드&rsquo;로 직접 올리세요.</span>
+            </div>
+            {/* 압핀에 불러올 두 파일은 따로 한 줄(사용자 요청 2026-12-29): 시수표 먼저, 시간표 다음 */}
+            <div className="flex flex-wrap items-center gap-2 mt-2">
+              <span className="text-xs font-semibold text-stone-500">압핀</span>
+              <DownloadPreview run={() => download("apinHours")} desc="여기서 짠 시간표(압핀용 전체교사시간표)를 압핀에 불러올 때 함께 넣는 시수표입니다. 나눠 맡은 시간 번호(A1·A2…)를 이 배치에 놓인 칸에 맞췄습니다">
+                <button onClick={() => download("apinHours")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
+                  <Download className="w-4 h-4" />압핀 시수표(배치 순서)
+                </button>
+              </DownloadPreview>
+              <DownloadPreview run={() => download("apin")} desc="압핀 양식 모양(교사마다 과목·반·빈 줄)의 전체 교사 시간표입니다. 과목은 압핀처럼 줄여 적습니다">
+                <button onClick={() => download("apin")} className="flex items-center gap-2 px-4 py-2 bg-white hover:bg-stone-50 text-stone-700 text-sm font-medium rounded-xl border border-stone-300 shadow-sm">
+                  <Download className="w-4 h-4" />압핀용 전체교사시간표
+                </button>
+              </DownloadPreview>
+              <span className="text-xs text-stone-500">압핀용 전체교사시간표는 과목을 압핀처럼 줄여 적고(줄임말 안 씀), 인쇄 배율은 인쇄할 때 맞추세요. 여기서 짠 시간표를 압핀에 불러올 때는 시수표도 여기 &lsquo;압핀 시수표(배치 순서)&rsquo;로 받으세요 — ③의 시수표는 압핀에서 시간표를 짤 때 쓰는 것이라 나눠 맡은 시간 번호가 이 배치와 어긋날 수 있습니다.</span>
             </div>
             {exp && (
               <details className="text-sm mt-2 text-stone-700" open={exp.names.some((x) => tooLong(x, state.abbr[x.name])) || undefined}>

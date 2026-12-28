@@ -9,7 +9,7 @@ import { solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
 import { apinTeacherWorkbook, buildExport, cellText, classRowWorkbook, sheet1Workbook, shortName, timetableWorkbook, tooLong, twoRowWorkbook } from "./export";
-import { apinRows, importApin, importHoursTable, importWorkbook } from "./excel";
+import { apinRows, importApin, importHoursTable, importWorkbook, type ApinRows } from "./excel";
 import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
 import { parseClassInfo } from "../../schedule-helper/lib/utils";
@@ -840,6 +840,18 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   assert.equal(back.assign[au[8].key], "병");
   assert.deepEqual(back.guessed, []);
   assert.equal(back.unmatched.length, 7); // 공강 줄·빈 칸 줄(B공강 1, G공강 5)은 올리기에서 넣지 않음
+
+  // 배치 결과를 주면 나눠 맡은 시간 번호 = 놓인 칸이 times의 몇 번째인가(반마다 같은 번호 = 같은 칸, 2026-12-28 압핀 미배정 원인)
+  const pu = [U(2, "선택", "물리학", "A·2-1", 3, { time: "A", col: "2-1" }), U(2, "선택", "화학", "A·2-2", 3, { time: "A", col: "2-2" })];
+  const pa = { [pu[0].key]: "갑 1, 을 2", [pu[1].key]: "병 2, 정 1" };
+  const lab = (rr: ApinRows) => rr.aoa.slice(2, -1).map((x) => `${x[0]}${x[2]}`).sort();
+  assert.deepEqual(lab(apinRows(pu, pa, 1, { 1: 0, 2: 2, 3: 0 })), ["갑A1", "병A1", "병A2", "을A2", "을A3", "정A3"]); // 앞에서부터
+  const placedA = {
+    times: { "2|A": ["월1", "화1", "수1"] },
+    slots: { [`${pu[0].key}#갑`]: ["수1"], [`${pu[0].key}#을`]: ["화1", "월1"], [`${pu[1].key}#병`]: ["수1", "화1"], [`${pu[1].key}#정`]: ["월1"] },
+  };
+  assert.deepEqual(lab(apinRows(pu, pa, 1, { 1: 0, 2: 2, 3: 0 }, undefined, placedA)), ["갑A3", "병A2", "병A3", "을A1", "을A2", "정A1"]);
+  assert.deepEqual(apinRows(pu, pa, 1, { 1: 0, 2: 2, 3: 0 }, undefined, placedA).numbered, []); // 배치로 정해져 경고 안 함
 
   // 줄임말로: 과목 칸만 ⑦ 줄임말(타임 글자 없이, 없으면 기본값 — 선택은 앞 3글자), 줄·시간은 그대로.
   // 두 과목 줄임말이 같아도(화언) 같은 교사·같은 번호 줄로 합치지 않음

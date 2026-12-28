@@ -3,7 +3,7 @@
 
 import * as XLSX from "xlsx-js-style";
 import { saveWorkbook } from "../../../lib/saveWorkbook"; // 상대 경로: selfcheck(jiti)가 @/ 별칭을 못 읽음
-import { parseSlots, type CustomTime, type Grade, type Sem, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
+import { parseSlots, type CustomTime, type Grade, type Placement, type Sem, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
 import { hourLabel, sortForAssign, teacherOrder, unitKey, unitShares } from "./units";
 import { shortName } from "./export";
 
@@ -261,8 +261,12 @@ export interface ApinRows {
   numbered: string[]; // 번호 없이 시간으로 나눈 것에 번호를 붙인 수업
 }
 
-/** abbr를 주면 과목 칸에 ⑦ 두 줄 시간표 줄임말(타임 글자 없이). 줄은 원래 과목명으로 나눠 줄임말이 같아도 안 합침 */
-export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem, classes: Record<Grade, number>, abbr?: Record<string, string>): ApinRows {
+/**
+ * abbr를 주면 과목 칸에 ⑦ 두 줄 시간표 줄임말(타임 글자 없이). 줄은 원래 과목명으로 나눠 줄임말이 같아도 안 합침.
+ * placed(⑦ 배치 결과)를 주면 나눠 맡은 수업의 시간 번호를 놓인 칸에 맞춤: 번호 = 그 칸이 times[학년|타임]의 몇 번째인가
+ * (계산기·검사기의 시간 번호와 같은 뜻). 안 주면 앞에서부터 빈 번호 — 압핀에 ⑦ 시간표를 함께 넣으면 반마다 어긋날 수 있음(2026-12-28)
+ */
+export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem, classes: Record<Grade, number>, abbr?: Record<string, string>, placed?: Pick<Placement, "slots" | "times">): ApinRows {
   const us = units.filter((u) => u.sem === sem);
   const nCols = { ...classes };
   const shown = new Map(us.map((u) => [u.subject, abbr ? shortName({ ...u, time: "" }, abbr) : u.subject]));
@@ -324,9 +328,15 @@ export function apinRows(units: Unit[], assign: Record<string, string>, sem: Sem
     const one = shares.length === 1 && !shares[0].idx;
     if (one && !u.hourIdx && !splitTimes.has(`${u.grade}|${T}`)) return void add(shares[0].teacher, u.subject, T, u.grade, k, shares[0].hours, order);
     const allowed = u.hourIdx ?? Array.from({ length: u.timeHours ?? u.hours }, (_, i) => i);
-    const taken = new Set(shares.flatMap((s) => s.idx ?? []));
-    for (const s of shares) {
-      let idx = s.idx ?? (one ? u.hourIdx : undefined);
+    // 배치 결과가 있으면 놓인 칸의 번호(교사가 한 명이면 나누지 않은 키 — splitUnits와 같음)
+    const ts = placed?.times[`${u.grade}|${T}`] ?? [];
+    const at = shares.map((s) => {
+      const i = (placed?.slots[shares.length > 1 ? `${u.key}#${s.teacher}` : u.key] ?? []).map((x) => ts.indexOf(x)).filter((i) => i >= 0);
+      return i.length === s.hours ? i : undefined;
+    });
+    const taken = new Set(shares.flatMap((s, j) => at[j] ?? s.idx ?? []));
+    for (const [j, s] of shares.entries()) {
+      let idx = at[j] ?? s.idx ?? (one ? u.hourIdx : undefined);
       if (!idx) {
         // ponytail: 앞에서부터 빈 번호를 붙임(그 교사가 같은 타임에 이미 쓴 번호는 피함). 실제 시간은 압핀이 정함
         const mine = used.get(`${s.teacher}|${u.grade}|${T}`) ?? new Set<number>();
