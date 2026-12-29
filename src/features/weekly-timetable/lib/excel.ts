@@ -1,52 +1,17 @@
-// 교사 배정·교사 제한 엑셀 양식 내려받기/올리기. 양식의 '담당' 시트 한 줄 = 수업 하나.
-// 올릴 때는 학년·학기·과목·대상으로 수업을 찾습니다(열 순서는 상관없고 머리글 이름으로 찾음).
+// 교사 배정 엑셀 내려받기(시수배정표 모양)·올리기(압핀 시수표·시수배정표·옛 '담당' 양식).
+// 옛 '담당' 양식 한 줄 = 수업 하나 — 학년·학기·과목·대상으로 수업을 찾습니다(열 순서는 상관없고 머리글 이름으로 찾음).
 
 import * as XLSX from "xlsx-js-style";
 import { saveWorkbook } from "../../../lib/saveWorkbook"; // 상대 경로: selfcheck(jiti)가 @/ 별칭을 못 읽음
-import { parseSlots, type CustomTime, type Grade, type Placement, type Sem, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
-import { hourLabel, sortForAssign, teacherOrder, unitKey, unitShares } from "./units";
+import { parseSlots, type CustomTime, type Grade, type Placement, type Sem, type TeacherLimit, type Unit, type WeeklyFrame } from "../types";
+import { hourLabel, teacherOrder, unitKey, unitShares } from "./units";
 import { shortName } from "./export";
 
 const thin = { style: "thin", color: { rgb: "A8A29E" } };
-const border = { top: thin, bottom: thin, left: thin, right: thin };
 
-function styledSheet(rows: (string | number)[][], widths: number[]) {
-  const ws = XLSX.utils.aoa_to_sheet(rows);
-  rows.forEach((row, r) =>
-    row.forEach((_, c) => {
-      const cell = ws[XLSX.utils.encode_cell({ r, c })];
-      if (cell) cell.s = { border, alignment: { vertical: "center" }, ...(r === 0 ? { font: { bold: true }, fill: { fgColor: { rgb: "FDE68A" } } } : {}) };
-    }),
-  );
-  ws["!cols"] = widths.map((wch) => ({ wch }));
-  return ws;
-}
-
-export const ASSIGN_HEADER = ["교사", "교과(군)", "학년", "학기", "구분", "과목", "대상", "시수"];
 export const LIMIT_HEADER = ["교사", "불가시간", "하루최대"];
 
 export const HOMEROOM_HEADER = ["반", "담임"];
-
-export function exportTemplate(units: Unit[], st: WeeklyYearState, teachers: string[], fileName: string, classes: Record<Grade, number>) {
-  const wb = XLSX.utils.book_new();
-  const assign = sortForAssign(units).map((u) => [st.assign[u.key] ?? "", u.category, u.grade, u.sem, u.kind, u.subject, u.target, u.hours]);
-  XLSX.utils.book_append_sheet(wb, styledSheet([ASSIGN_HEADER, ...assign], [12, 10, 6, 6, 8, 22, 10, 6]), "담당");
-  const limits = teachers.map((t) => [t, (st.limits[t]?.blocked ?? []).join(" "), st.limits[t]?.maxPerDay ?? ""]);
-  XLSX.utils.book_append_sheet(wb, styledSheet([LIMIT_HEADER, ...limits], [12, 40, 10]), "교사제한");
-  const rooms = ([1, 2, 3] as Grade[]).flatMap((g) => Array.from({ length: classes[g] }, (_, i) => `${g}-${i + 1}`)).map((c) => [c, st.homeroom?.[c] ?? ""]);
-  XLSX.utils.book_append_sheet(wb, styledSheet([HOMEROOM_HEADER, ...rooms], [8, 12]), "담임");
-  const guide = [
-    ["안내"],
-    ["'담당' 시트: 교사 열만 채우면 됩니다. 학년·학기·과목·대상으로 수업을 찾으므로 그 네 칸은 고치지 마세요."],
-    ["한 수업을 여러 교사가 나눠 맡으면 교사 칸에 '김교사 2, 이교사 1'처럼 이름 뒤에 띄어 시간을 적습니다(한 사람은 시간을 빼면 남은 시간)."],
-    ["'담임' 시트: 반마다 담임 교사 이름. 비워도 됩니다."],
-    ["'대상'은 반(예: 1-3) 또는 선택과목 타임 칸(예: A·3-5)입니다."],
-    ["'교사제한' 시트: 불가시간은 '월1 월2', '월1-4', '화'(하루 전체)처럼 띄어 씁니다. 하루최대는 숫자, 없으면 비워 둡니다."],
-    ["교사 열이 빈 줄은 올릴 때 건너뜁니다(이미 넣은 교사를 지우지 않습니다)."],
-  ];
-  XLSX.utils.book_append_sheet(wb, styledSheet(guide, [100]), "안내");
-  saveWorkbook(wb, fileName);
-}
 
 export interface ImportResult {
   assign: Record<string, string>;
@@ -648,4 +613,276 @@ export function importHoursTable(buf: ArrayBuffer, units: Unit[], sem: Sem): Hou
         gaps.push({ grade: g, kind, conflicts, holes, unknown, claimed: claimed.get(`${g}|${kind}`) ?? {} });
     }
   return { assign, roles, guessed: [...guessed], unmatched, checks, gaps };
+}
+
+// ── 시수배정표 양식 내려받기 ──
+// 학교 교과별 시수배정표 모양(시트 = 교과 7장). 위쪽 과목표("3시간*2반(AD)=6")·비고는 수업 목록과 본조사 4단계로 채우고,
+// 아래쪽 교사 표는 본조사 교사 수만큼 "국어1…" 블록(4줄)과 그 교과 '시수를 가져가는 사람' 블록. 시간 칸은 비움 —
+// 채워서 그대로 올리면 importHoursTable이 읽는다. 공강·진로·교양은 사용자가 직접 적는다(사용자 결정, 빈 줄만 남김).
+
+/** 본조사 4단계 「교과(군)별 시수 정리」에서 가져오는 것(window.getMainBackup) */
+export interface MainHours {
+  teacherCounts?: Record<string, number>;
+  headTeacherReductions?: Record<string, number>;
+  hoursDeductions?: { name: string; category: string; sem1: number; sem2: number }[];
+}
+
+export const HOURS_SHEETS = ["국어", "수학", "영어", "사회", "과학", "체육·예술", "생활·교양"] as const;
+/** 교과(군) → 시수배정표 시트(학교 양식 7장) */
+export const hoursSheetOf = (category: string) => {
+  const c = category.replace(/\s/g, "");
+  if (/국어/.test(c)) return "국어";
+  if (/수학/.test(c)) return "수학";
+  if (/영어/.test(c)) return "영어";
+  if (/사회|역사|도덕/.test(c)) return "사회";
+  if (/과학/.test(c)) return "과학";
+  if (/체육|예술|음악|미술/.test(c)) return "체육·예술";
+  return "생활·교양";
+};
+
+/** 나눈 과목 이름: 한 타임에 같은 과목이 여럿이면(현대사회와 윤리1·2) 끝 숫자를 뗀 이름으로 묶음 — 그 밖(공통국어1 등)은 그대로.
+ *  올리기(importHoursTable)도 B1·B2 칸의 "현대사회와 윤리"를 이름 끝 숫자로 찾으므로 같은 규칙 */
+const subjectKey = (us: Unit[]) => {
+  const strip = (s: string) => s.replace(/\d+$/, "");
+  const n: Record<string, number> = {};
+  for (const u of us) if (u.time) n[`${u.grade}|${u.time}|${strip(u.subject)}`] = (n[`${u.grade}|${u.time}|${strip(u.subject)}`] ?? 0) + 1;
+  const split = new Set(Object.entries(n).filter(([, k]) => k > 1).map(([key]) => key.replace(/^\d\|[^|]*\|/, "")));
+  return (u: Unit) => (u.time && split.has(strip(u.subject)) ? strip(u.subject) : u.subject);
+};
+
+/** 그 타임에서 한 과목이 가장 많이 열린 칸 수(B1·B2로 나눌 수) */
+const timeSecs = (us: Unit[], t: string) => {
+  const key = subjectKey(us);
+  const n: Record<string, number> = {};
+  for (const u of us) if (u.time === t) n[key(u)] = (n[key(u)] ?? 0) + 1;
+  return Math.max(1, ...Object.values(n));
+};
+
+/** 아래쪽 교사 표의 학년 칸 이름. 나눈 타임(B1·B2)이 없고 타임 수 ≤ 반 수면 한 칸에 "A(1)"(지정은 숫자, 선택은 타임으로 읽음), 아니면 반 칸 뒤에 타임 칸 */
+export function hoursCols(us: Unit[], g: Grade, n: number): string[] {
+  const mine = us.filter((u) => u.grade === g && u.time);
+  const times = [...new Set(mine.map((u) => u.time!))].sort();
+  const nums = Array.from({ length: n }, (_, i) => String(i + 1));
+  if (times.every((t) => timeSecs(mine, t) === 1) && times.length <= n) return nums.map((c, i) => (times[i] ? `${times[i]}(${c})` : c));
+  return [...nums, ...times.flatMap((t) => (timeSecs(mine, t) > 1 ? Array.from({ length: timeSecs(mine, t) }, (_, k) => `${t}${k + 1}`) : [t]))];
+}
+
+/** 여러 영역이 한 장에 있는 시트: 위쪽 과목표를 영역마다 나눔(학교 양식 순서). 사서·보건·진로는 빈 칸만(사용자가 직접 적음) */
+export const HOURS_AREAS: Partial<Record<string, string[]>> = { "체육·예술": ["체육", "음악", "미술"], "생활·교양": ["정보", "한문", "일본어", "사서", "보건", "진로"] };
+/** 영역: 교과(군) 이름에 든 것 먼저(체육·음악), 없으면 과목명(예술 → 미술 창작) */
+const areaOf = (u: Unit, areas: string[]) => areas.find((w) => u.category.includes(w)) ?? areas.find((w) => u.subject.includes(w)) ?? (shortCat(u.category) || "기타");
+
+/** 공강·진로·교양: 사용자가 직접 적음 */
+const manualRow = (u: Unit) => u.kind === "공강" || !!gapKind(u.subject) || /교양/.test(u.category);
+const shortCat = (c: string) => c.replace(/\(.*?\)/g, "").trim();
+const num = (x: number) => String(Number(x.toFixed(2)));
+
+/** 위쪽 과목표 한 학년: 과목·시간마다 "3시간*2반(AD)=6", 나눈 과목은 "3시간*5반(AB1B2CD)=15" */
+function subjectLines(us: Unit[], n: number) {
+  const key = subjectKey(us);
+  const groups = new Map<string, { name: string; list: Unit[] }>();
+  for (const u of us) {
+    const k = `${key(u)}|${u.hours}`;
+    if (!groups.has(k)) groups.set(k, { name: key(u), list: [] });
+    groups.get(k)!.list.push(u);
+  }
+  return [...groups.values()].map(({ name, list }) => {
+    const h = list[0].hours;
+    const tu = list.filter((u) => u.time);
+    const times = [...new Set(tu.map((u) => u.time!))].sort().flatMap((t) => {
+      const k = tu.filter((u) => u.time === t).length;
+      return k > 1 ? Array.from({ length: k }, (_, i) => `${t}${i + 1}`) : [t];
+    });
+    const cls = list.filter((u) => !u.time && u.cls).map((u) => u.cls!).sort((a, b) => a - b);
+    const clsText = !tu.length && cls.length === n ? "" : cls.some((c) => c > 9) ? cls.join(",") : cls.join("");
+    const paren = [clsText, times.join("")].filter(Boolean).join(",");
+    return { subject: name, category: list[0].category, total: h * list.length, text: `${h}시간*${list.length}반${paren ? `(${paren})` : ""}=${h * list.length}` };
+  });
+}
+
+export function hoursTemplateBook(units: Unit[], sem: Sem, year: number | string, classes: Record<Grade, number>, main?: MainHours): XLSX.WorkBook {
+  const us = units.filter((u) => u.sem === sem);
+  const enc = XLSX.utils.encode_col;
+  // 아래쪽 표 열: 교사명 | 과목명 | (학년 칸… 소계)×3 | 총계 — 7장 모두 같음
+  let c = 2;
+  const gl = ([1, 2, 3] as Grade[]).map((g) => {
+    const names = hoursCols(us, g, classes[g]);
+    const start = c;
+    c += names.length;
+    return { g, names, start, sub: c++ };
+  });
+  const totalC = c;
+  const E = Math.max(totalC, 30); // 오른쪽 끝 열: 위·아래 표가 같은 데서 끝남(요청사항 칸이 늘거나 줄어듦, 학교 양식은 AK)
+  const W = E + 1;
+  const tc = main?.teacherCounts ?? {};
+  const head = main?.headTeacherReductions ?? {};
+  const semH = (d: { sem1: number; sem2: number }) => (sem === 1 ? d.sem1 : d.sem2) || 0;
+  const ded = (main?.hoursDeductions ?? []).filter((d) => semH(d) > 0);
+  const spans: [number, number][] = [[2, 6], [7, 11], [12, 16]]; // 위쪽 표 1·2·3학년 칸(C:G, H:L, M:Q)
+
+  const wb = XLSX.utils.book_new();
+  for (const sheet of HOURS_SHEETS) {
+    const mine = us.filter((u) => hoursSheetOf(u.category) === sheet);
+    const auto = mine.filter((u) => !manualRow(u));
+    const cats = [...new Set([
+      ...auto.map((u) => u.category.trim()).filter(Boolean),
+      ...Object.keys(tc).filter((k) => tc[k] > 0 && hoursSheetOf(k) === sheet && !/교양/.test(k)).map((k) => k.trim()),
+      ...ded.filter((d) => hoursSheetOf(d.category) === sheet).map((d) => d.category.trim()),
+    ])];
+    const areaIdx = (c: string) => ((i) => (i < 0 ? 99 : i))((HOURS_AREAS[sheet] ?? []).findIndex((w) => c.includes(w)));
+    cats.sort((a, b) => areaIdx(a) - areaIdx(b)); // 비고·교사 표도 체육 → 음악 → 미술 순
+    const lines = gl.map(({ g }) => subjectLines(auto.filter((u) => u.grade === g), classes[g]));
+    const aoa: (string | number)[][] = [];
+    const row = (r: number) => (aoa[r] ??= Array<string | number>(W).fill(""));
+    const merges: XLSX.Range[] = [];
+    const merge = (r1: number, c1: number, r2: number, c2: number) => (r1 !== r2 || c1 !== c2) && merges.push({ s: { r: r1, c: c1 }, e: { r: r2, c: c2 } });
+
+    row(0)[0] = `${year}학년도 ${sem}학기 (${sheet})과 시수 배정표`;
+    merge(0, 0, 0, W - 1);
+    row(1);
+    row(2)[19] = "교과대표:";
+    merge(2, 19, 2, 28); // 옆 빈 칸이 글자를 막지 않게 합침
+    row(2)[29] = "총무:";
+    merge(2, 29, 2, E);
+    row(3);
+    const H = 4;
+    row(H)[0] = "과목";
+    merge(H, 0, H, 1);
+    gl.forEach(({ g }, i) => {
+      row(H)[spans[i][0]] = `${g}학년(${lines[i].reduce((a, x) => a + x.total, 0)})`;
+      merge(H, spans[i][0], H, spans[i][1]);
+    });
+    row(H)[17] = "비고";
+    merge(H, 17, H, 26);
+    row(H)[27] = "교과 요청사항 (개인사정 기재×)";
+    merge(H, 27, H, E);
+    let r = H + 1;
+    const gEdge = new Set([H, H + 1]); // 굵은 가로선이 지나는 줄(그 줄의 위쪽): 머리글 위·아래, 묶음 경계
+    // 묶음: 체육·예술·생활·교양은 과목 영역(체육·음악·미술…)마다(학교 양식), 나머지는 학년마다. 아래 빈 줄은 공강·진로·교양을 직접 적을 자리
+    const areas = HOURS_AREAS[sheet];
+    const sections = areas
+      ? [...new Set([...areas, ...auto.map((u) => areaOf(u, areas))])].map((a) => ({
+          label: a, min: 4, extra: 2,
+          items: gl.flatMap(({ g }, gi) => subjectLines(auto.filter((u) => u.grade === g && areaOf(u, areas) === a), classes[g]).map((x) => ({ gi, x }))),
+        }))
+      : lines.map((ls, gi) => ({ label: "", min: 6, extra: 3, items: ls.map((x) => ({ gi, x })) }));
+    for (const s of sections) {
+      gEdge.add(r);
+      const rows = Math.max(s.min, s.items.length + s.extra);
+      for (let k = 0; k < rows; k++, r++) {
+        const it = s.items[k];
+        row(r)[0] = it?.x.subject ?? (k || s.items.length ? "" : s.label); // 빈 영역(사서·보건·진로 등)은 첫 줄에 영역 이름만
+        if (it) row(r)[spans[it.gi][0]] = it.x.text;
+        merge(r, 0, r, 1);
+        spans.forEach(([a, b]) => merge(r, a, r, b));
+      }
+    }
+    const upEnd = r - 1;
+    gEdge.add(r);
+    // 비고: 교과마다 "109-8시간 / 수석교사 8시간 / 평균(6명): 16.83시간"(위쪽 칸 합 − 감축·가져가는 사람, 교사 수로 나눔)
+    const note = cats.map((cat) => {
+      const T = lines.flat().filter((x) => x.category.trim() === cat).reduce((a, x) => a + x.total, 0);
+      const h = head[cat] ?? 0;
+      const ds = ded.filter((d) => d.category.trim() === cat);
+      const R = h + ds.reduce((a, d) => a + semH(d), 0);
+      const n = tc[cat] ?? 0;
+      return [
+        `${cats.length > 1 ? `${shortCat(cat)}: ` : ""}${T}${R ? `-${R}` : ""}시간`,
+        ...(h ? [`수석교사 ${h}시간`] : []),
+        ...ds.map((d) => `${d.name.trim() || "시수 가져감"} ${semH(d)}시간`),
+        n ? `평균(${n}명): ${num((T - R) / n)}시간` : "평균( 명):",
+      ].join("\n");
+    });
+    row(H + 1)[17] = [...note, "※ 공강·진로·교양을 넣기 전 시간입니다."].join("\n\n");
+    merge(H + 1, 17, upEnd, 26);
+    merge(H + 1, 27, upEnd, E);
+
+    // 아래쪽 교사 표
+    const T0 = upEnd + 2;
+    row(T0 - 1);
+    row(T0)[0] = "교사명";
+    row(T0)[1] = "과목명";
+    merge(T0, 0, T0 + 1, 0);
+    merge(T0, 1, T0 + 1, 1);
+    for (const x of gl) {
+      row(T0)[x.start] = `${x.g}학년`;
+      merge(T0, x.start, T0, x.sub - 1);
+      x.names.forEach((nm, i) => (row(T0 + 1)[x.start + i] = nm));
+      row(T0)[x.sub] = "소계";
+      merge(T0, x.sub, T0 + 1, x.sub);
+    }
+    row(T0)[totalC] = "총계";
+    merge(T0, totalC, T0 + 1, totalC);
+    const blocks = cats.flatMap((cat) => [
+      ...Array.from({ length: tc[cat] ?? 0 }, (_, i) => `${shortCat(cat).split(/[·/]/)[0]}${i + 1}`),
+      ...ded.filter((d) => d.category.trim() === cat).map((d) => d.name.trim() || `${shortCat(cat)} 가져감`),
+    ]);
+    if (!blocks.length) blocks.push(...Array.from({ length: 6 }, (_, i) => `${sheet.split("·")[0]}${i + 1}`)); // 본조사 자료 없음
+    const B0 = T0 + 2;
+    blocks.forEach((name, b) => {
+      for (let k = 0; k < 4; k++) {
+        const rr = B0 + b * 4 + k;
+        row(rr)[0] = k ? "" : name;
+        for (const x of gl) row(rr)[x.sub] = 0;
+        if (!k) row(rr)[totalC] = 0;
+      }
+      merge(B0 + b * 4, totalC, B0 + b * 4 + 3, totalC);
+    });
+    const last = B0 + blocks.length * 4 - 1;
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws["!merges"] = merges;
+    // 칸 너비: 아래 표 칸 이름("A(1)")이 한 줄에 들어가게
+    const tokenW = new Map(gl.flatMap((x) => x.names.map((nm, i) => [x.start + i, Math.max(3.5, nm.length + 1.5)] as const)));
+    ws["!cols"] = Array.from({ length: W }, (_, i) => ({ wch: i === 0 ? 12 : i === 1 ? 18 : i === totalC ? 6 : gl.some((x) => x.sub === i) ? 5 : tokenW.get(i) ?? 3.5 }));
+    ws["!rows"] = Array.from({ length: last + 1 }, (_, i) => ({ hpt: i === 0 ? 30 : i === H || i === T0 || i === T0 + 1 ? 22 : 18 }));
+    const cell = (rr: number, cc: number) => (ws[XLSX.utils.encode_cell({ r: rr, c: cc })] ??= { t: "s", v: "" });
+    const font = { name: "맑은 고딕", sz: 10 };
+    const center = { horizontal: "center", vertical: "center" };
+    const headFill = { fgColor: { rgb: "FEF3C7" } };
+    const sumFill = { fgColor: { rgb: "F5F5F4" } };
+    const thick = { style: "medium", color: { rgb: "44403C" } };
+    // 굵은 선: 세로는 "그 열의 왼쪽", 가로는 "그 줄의 위쪽"에 선이 있는 번호
+    const upV = new Set([0, 2, 7, 12, 17, 27, E + 1]); // 과목 | 1학년 | 2학년 | 3학년 | 비고 | 요청사항
+    const loV = new Set([0, ...gl.map((x) => x.start), totalC, totalC + 1]); // 교사·과목 | 학년마다 | 총계
+    const loH = new Set([T0, T0 + 2, ...blocks.map((_, b) => B0 + b * 4), last + 1]); // 머리글, 교사마다
+    const edge = (rr: number, cc: number, v: Set<number>, h: Set<number>) => ({
+      top: h.has(rr) ? thick : thin, bottom: h.has(rr + 1) ? thick : thin,
+      left: v.has(cc) ? thick : thin, right: v.has(cc + 1) ? thick : thin,
+    });
+    for (let rr = H; rr <= upEnd; rr++)
+      for (let cc = 0; cc <= E; cc++)
+        cell(rr, cc).s = {
+          font: rr === H ? { ...font, bold: true } : font,
+          border: edge(rr, cc, upV, gEdge),
+          alignment: rr > H && cc >= 17 ? { vertical: "top", wrapText: true } : center, // 비고·요청사항만 줄바꿈
+          ...(rr === H ? { fill: headFill } : {}),
+        };
+    for (let rr = T0; rr <= last; rr++)
+      for (let cc = 0; cc <= totalC; cc++) {
+        const head2 = rr < B0;
+        const sum = cc === totalC || gl.some((x) => x.sub === cc);
+        cell(rr, cc).s = {
+          font: head2 || cc === totalC ? { ...font, bold: true } : font,
+          border: edge(rr, cc, loV, loH),
+          alignment: center,
+          ...(head2 ? { fill: headFill } : sum ? { fill: sumFill } : {}),
+        };
+      }
+    cell(0, 0).s = { font: { name: "맑은 고딕", bold: true, sz: 16 }, alignment: center };
+    for (const cc of [19, 29]) cell(2, cc).s = { font: { name: "맑은 고딕", bold: true, sz: 11 }, alignment: { vertical: "center" } };
+    // 소계·총계 수식(학교 양식과 같음). v=0은 엑셀이 다시 계산하기 전 값 — 올리기가 총계 숫자로 교사 블록을 알아봄
+    blocks.forEach((_, b) => {
+      const r0 = B0 + b * 4;
+      for (let k = 0; k < 4; k++)
+        for (const x of gl) Object.assign(cell(r0 + k, x.sub), { t: "n", v: 0, f: `SUM(${enc(x.start)}${r0 + k + 1}:${enc(x.sub - 1)}${r0 + k + 1})` });
+      Object.assign(cell(r0, totalC), { t: "n", v: 0, f: `SUM(${gl.map((x) => `${enc(x.sub)}${r0 + 1}:${enc(x.sub)}${r0 + 4}`).join(",")})` });
+    });
+    XLSX.utils.book_append_sheet(wb, ws, sheet);
+  }
+  return wb;
+}
+
+export function exportHoursTemplate(units: Unit[], sem: Sem, year: number | string, classes: Record<Grade, number>, main: MainHours | undefined, fileName: string) {
+  saveWorkbook(hoursTemplateBook(units, sem, year, classes, main), fileName);
 }

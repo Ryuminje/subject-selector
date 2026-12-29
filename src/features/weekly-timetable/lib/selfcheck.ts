@@ -9,7 +9,7 @@ import { inputSig, solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
 import { apinTeacherWorkbook, buildExport, cellText, classRowWorkbook, sheet1Workbook, shortName, timetableWorkbook, tooLong, twoRowWorkbook } from "./export";
-import { apinRows, importApin, importHoursTable, importWorkbook, type ApinRows } from "./excel";
+import { apinRows, HOURS_SHEETS, hoursCols, hoursTemplateBook, importApin, importHoursTable, importWorkbook, type ApinRows } from "./excel";
 import * as XLSX from "xlsx-js-style";
 import { parseScheduleWorkbook } from "../../schedule-helper/lib/sheetData";
 import { parseClassInfo } from "../../schedule-helper/lib/utils";
@@ -730,6 +730,70 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   const out3 = solve({ units: mu, st: s3, classes: { 1: 2, 2: 0, 3: 0 } as Record<Grade, number>, seed: 5, iterations: 100_000 });
   assert.equal(out3.hard, 0);
   assert.equal(verify(mu, s3, { 1: 2, 2: 0, 3: 0 } as Record<Grade, number>, out3.slots, out3.times).hard.length, 0);
+}
+
+// 시수배정표 양식 내려받기: 7장, 칸 이름(나눈 타임은 반 칸 뒤, 아니면 "A(1)"), 위쪽 과목표·비고, 본조사 교사 블록, 다시 올리면 읽힘
+{
+  const U = (grade: Grade, kind: Unit["kind"], subject: string, category: string, target: string, hours: number, x: Partial<Unit> = {}): Unit =>
+    ({ key: `${grade}|1|${subject}|${target}`, grade, sem: 1, kind, subject, category, target, hours, ...x });
+  const tu: Unit[] = [
+    U(1, "지정", "공통국어1", "국어", "1-1", 3, { cls: 1 }), U(1, "지정", "공통국어1", "국어", "1-2", 3, { cls: 2 }),
+    U(1, "공강", GONGGANG, "", "1-1", 1, { cls: 1 }),
+    U(2, "선택", "독서 토론과 글쓰기", "국어", "A·2-1", 3, { time: "A", col: "2-1" }), U(2, "선택", "독서 토론과 글쓰기", "국어", "D·2-2", 3, { time: "D", col: "2-2" }),
+    U(2, "선택", "현대사회와 윤리", "사회", "A·2-2", 3, { time: "A", col: "2-2" }),
+    U(2, "선택", "현대사회와 윤리1", "사회", "B·2-1", 3, { time: "B", col: "2-1" }), U(2, "선택", "현대사회와 윤리2", "사회", "B·2-2", 3, { time: "B", col: "2-2" }),
+    U(3, "선택", "언어생활 탐구", "국어", "A·3-1", 3, { time: "A", col: "3-1" }),
+    U(3, "선택", "논리와 사고", "교양", "B·3-1", 3, { time: "B", col: "3-1" }),
+  ];
+  const hc = { 1: 2, 2: 2, 3: 2 } as Record<Grade, number>;
+  assert.deepEqual(hoursCols(tu, 1, 2), ["1", "2"]);
+  assert.deepEqual(hoursCols(tu, 2, 2), ["1", "2", "A", "B1", "B2", "D"]); // B에 같은 과목 둘 → 반 칸 뒤에 타임 칸
+  assert.deepEqual(hoursCols(tu, 3, 2), ["A(1)", "B(2)"]);
+  const main = { teacherCounts: { 국어: 2, 사회: 1 }, headTeacherReductions: { 국어: 1 }, hoursDeductions: [{ name: "부장", category: "국어", sem1: 2, sem2: 0 }] };
+  const wb = hoursTemplateBook(tu, 1, 2027, hc, main);
+  assert.deepEqual(wb.SheetNames, [...HOURS_SHEETS]);
+  const rowsOf = (n: string) => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "" }) as (string | number)[][];
+  const kr = rowsOf("국어");
+  assert.equal(kr[0][0], "2027학년도 1학기 (국어)과 시수 배정표");
+  assert.deepEqual([kr[4][2], kr[4][7], kr[4][12]], ["1학년(6)", "2학년(6)", "3학년(3)"]);
+  const line = (rows: (string | number)[][], s: string) => rows.find((r) => r[0] === s);
+  assert.equal(line(kr, "공통국어1")?.[2], "3시간*2반=6");
+  assert.equal(line(kr, "독서 토론과 글쓰기")?.[7], "3시간*2반(AD)=6");
+  assert.equal(line(kr, "언어생활 탐구")?.[12], "3시간*1반(A)=3");
+  assert.equal(String(kr[5][17]).split("\n\n")[0], "15-3시간\n수석교사 1시간\n부장 2시간\n평균(2명): 6시간");
+  assert.equal(line(rowsOf("사회"), "현대사회와 윤리")?.[7], "3시간*3반(AB1B2)=9"); // 윤리1·2 = B타임을 나눈 것
+  assert.ok(!rowsOf("사회").some((r) => r[0] === "현대사회와 윤리1"));
+  const reqEnd = wb.Sheets["국어"]["!merges"]!.find((m) => m.s.r === 4 && m.s.c === 27)!.e.c; // 요청사항 칸 끝 = 총계 열(위·아래 표 오른쪽 끝이 같음)
+  assert.equal(reqEnd, Math.max(30, kr[kr.findIndex((r) => r[0] === "교사명")].indexOf("총계")));
+  for (const n of HOURS_SHEETS) assert.ok(!rowsOf(n).some((r) => r[0] === GONGGANG || r[0] === "논리와 사고"), n); // 공강·교양은 직접 적음
+  const T0 = kr.findIndex((r) => r[0] === "교사명");
+  assert.deepEqual([kr[T0 + 2][0], kr[T0 + 6][0], kr[T0 + 10][0]], ["국어1", "국어2", "부장"]);
+  // 빈 양식을 그대로 올리면 아무것도 안 넣고 오류도 없음
+  const buf = (w: XLSX.WorkBook) => XLSX.write(w, { type: "array", bookType: "xlsx" });
+  const blank = importHoursTable(buf(wb), tu, 1)!;
+  assert.deepEqual([Object.keys(blank.assign).length, blank.unmatched.length, blank.checks.length], [0, 0, 0], JSON.stringify(blank));
+  // 채워서 올리면 읽힘: 국어1 = 공통국어1 1-1반 3시간, 사회1 = 현대사회와 윤리 B2 3시간
+  const fill = (n: string, set: (rows: (string | number)[][], t0: number, totalC: number) => void) => {
+    const rows = rowsOf(n);
+    const t0 = rows.findIndex((r) => r[0] === "교사명");
+    set(rows, t0, rows[t0].indexOf("총계"));
+    wb.Sheets[n] = XLSX.utils.aoa_to_sheet(rows);
+  };
+  fill("국어", (rows, t0, tot) => Object.assign(rows[t0 + 2], { 1: "공통국어1", 2: 3, [tot]: 3 }));
+  fill("사회", (rows, t0, tot) => Object.assign(rows[t0 + 2], { 1: "현대사회와 윤리", [rows[t0 + 1].indexOf("B2")]: 3, [tot]: 3 }));
+  const back = importHoursTable(buf(wb), tu, 1)!;
+  assert.equal(back.assign["1|1|공통국어1|1-1"], "국어1");
+  assert.equal(back.assign["2|1|현대사회와 윤리2|B·2-2"], "사회1");
+  assert.equal(back.unmatched.length, 0, JSON.stringify(back.unmatched));
+  // 본조사 자료가 없으면 교사 블록 6개
+  const noMain = XLSX.utils.sheet_to_json(hoursTemplateBook(tu, 1, 2027, hc).Sheets["수학"], { header: 1, defval: "" }) as string[][];
+  assert.deepEqual(noMain.filter((r) => /^수학\d$/.test(r[0])).map((r) => r[0]), ["수학1", "수학2", "수학3", "수학4", "수학5", "수학6"]);
+  // 체육·예술·생활·교양: 위쪽 과목표가 영역마다(체육 → 음악 → 미술, 정보 → … → 진로), 빈 영역은 이름만
+  const art = [U(2, "선택", "미술 창작", "예술", "A·2-1", 2, { time: "A", col: "2-1" }), U(1, "지정", "음악", "예술", "1-1", 2, { cls: 1 }), U(1, "지정", "체육1", "체육", "1-1", 2, { cls: 1 })];
+  const ab = hoursTemplateBook(art, 1, 2027, hc);
+  const upper = (n: string) => (XLSX.utils.sheet_to_json(ab.Sheets[n], { header: 1, defval: "" }) as string[][]).slice(5).map((r) => r[0]).filter(Boolean);
+  assert.deepEqual(upper("체육·예술").slice(0, 3), ["체육1", "음악", "미술 창작"]);
+  assert.deepEqual(upper("생활·교양").slice(0, 6), ["정보", "한문", "일본어", "사서", "보건", "진로"]);
 }
 
 // 교과별 시수배정표(수기): 교사 블록, 강사, 3학년 A(1)·숫자 칸, 공강·진로는 반마다 한 명

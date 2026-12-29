@@ -8,7 +8,7 @@ import { AlertTriangle, Download, Upload, X } from "lucide-react";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
 import { PRINCIPLES, frameSlots, levelOf, limitOf, slotName, specLabel, specOf, type CustomTime, type LimitGroup, type SameTimeLimit, sameTimeKey, type FixedSpec, type Grade, type Sem, type SemSettings, type TeacherLimit, type Unit, type WeeklyFrame, type WeeklyYearState } from "../types";
 import { crossGroups, crossKey, defaultFirstHalf, hourLabel, makeExtras, parseCustomTime, sortForAssign, subjectKey, unitShares } from "../lib/units";
-import { apinRows, exportApin, exportTemplate, importApin, importHoursTable, importWorkbook, gapKind, type GapReport } from "../lib/excel";
+import { apinRows, exportApin, exportHoursTemplate, importApin, type MainHours, importHoursTable, importWorkbook, gapKind, type GapReport } from "../lib/excel";
 
 const card = "bg-white/90 border border-stone-200 rounded-2xl shadow-sm p-5";
 const chip = (on: boolean) =>
@@ -753,6 +753,11 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
   };
 
   const assigned = units.filter((u) => state.assign[u.key]?.trim()).length;
+  // 본조사 4단계 교사 수·감축·가져가는 사람: 모든 탭이 한 페이지에 떠 있어 window.getMainBackup으로 읽음(타임 배정 탭과 같은 방식)
+  const saveHours = () => {
+    const main = (window as unknown as { getMainBackup?: () => MainHours }).getMainBackup?.();
+    exportHoursTemplate(units, sem, workYear, api.classes, main, `${workYear}학년도 ${sem}학기 교과별 시수 배정표(양식).xlsx`);
+  };
   const saveApin = () => {
     const r = apinRows(units, state.assign, sem, api.classes, apinAbbr ? state.abbr : undefined);
     exportApin(r, `${workYear}학년도 ${sem}학기 압핀 시수표${apinAbbr ? "(줄임말)" : ""}.xlsx`);
@@ -775,8 +780,8 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
         <GradePicker grade={grade} onGrade={setGrade} all />
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-stone-600">배정 {assigned}/{units.length}</span>
-          <DownloadPreview run={() => exportTemplate(units, state, teachers, `${workYear}학년도 교사 배정 양식.xlsx`, api.classes)}>
-            <button onClick={() => exportTemplate(units, state, teachers, `${workYear}학년도 교사 배정 양식.xlsx`, api.classes)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
+          <DownloadPreview run={saveHours} desc="학교 교과별 시수배정표 모양(교과 7장)입니다. 교사 칸·시간을 채워 '엑셀 올리기'로 다시 올리면 됩니다">
+            <button onClick={saveHours} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm bg-white border border-stone-300 hover:bg-stone-50">
               <Download className="w-4 h-4" /> 엑셀 양식 내려받기
             </button>
           </DownloadPreview>
@@ -795,7 +800,7 @@ export function AssignStep({ api }: { api: WeeklyApi }) {
           <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={onFile} />
         </div>
       </div>
-      <p className="text-sm text-stone-500 mb-1">교사 칸에 직접 적거나, 엑셀에서 교사 이름 한 열을 복사해 첫 칸에 붙여 넣으면 아래로 이어 채웁니다. 양식을 내려받아 채운 뒤 올려도 됩니다(교사 제한·담임 시트도 함께 읽음).</p>
+      <p className="text-sm text-stone-500 mb-1">교사 칸에 직접 적거나, 엑셀에서 교사 이름 한 열을 복사해 첫 칸에 붙여 넣으면 아래로 이어 채웁니다. &lsquo;엑셀 양식 내려받기&rsquo;는 맨 위에서 고른 학기의 학교 교과별 시수배정표 모양(교과 7장)입니다 — 위쪽 과목표·비고는 수업 목록과 본조사 4단계(교사 수·수석교사 감축·시수를 가져가는 사람)로 채우고, 아래 교사 표는 본조사 교사 수만큼 &lsquo;국어1&rsquo;… 칸을 둡니다. 공강·진로·교양은 비워 두니 직접 적으세요. 교사 이름·시간을 채워 그대로 올리면 됩니다.</p>
       <p className="text-sm text-stone-500 mb-3">
         한 수업을 여러 교사가 나눠 맡으면 <b className="text-stone-700">김교사 2, 이교사 1</b>처럼 이름 뒤에 띄어 시간을 적습니다. 한 사람은 시간을 빼도 됩니다(남은 시간을 맡음). 선택과목 칸을 나누면 그 타임 안에서 교사마다 몇 시간씩 맡고, 어느 시간인지는 계산이 정합니다.
         압핀처럼 시간 번호를 정하려면 <b className="text-stone-700">김교사 A1·A2, 이교사 A3·A4</b>로 적습니다 — 같은 번호(A1)는 모든 칸이 같은 시간에 듣습니다.
