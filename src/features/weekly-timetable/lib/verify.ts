@@ -1,7 +1,7 @@
 // 배치 결과 검사기 — 계산기(solver.ts)와 따로 만든 코드로, 수업 목록과 결과 칸만 보고 다시 셉니다.
 // 계산기가 "위반 0"이라고 해도 이 검사기가 다르게 세면 계산기 쪽 버그입니다.
 
-import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, PRINCIPLES, sameTimeKey, specLabel, specOf, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
+import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, PRINCIPLES, principlesFor, sameTimeKey, specLabel, specOf, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
 import type { Issue } from "./units";
 
 export interface VerifyResult {
@@ -122,7 +122,7 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
   const on = (k: PrincipleKey) => st.principles[k]?.on;
   const must = (k: PrincipleKey, out: string[]) => {
     if (!st.principles[k]?.on || !st.principles[k]?.must) return;
-    const label = PRINCIPLES.find((p) => p.key === k)!.label;
+    const label = principlesFor(st.principles).find((p) => p.key === k)!.label;
     hard.push(...out.map((t) => ({ level: "불가" as const, text: `${t} (반드시: ${label})` })));
     out.length = 0;
   };
@@ -145,6 +145,21 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
   };
   if (on("noTriple")) for (const [t, m] of Object.entries(byTeacher)) if (!limitOf(st, t)?.runsOk) longRuns(new Set(Object.keys(m)), t, soft.noTriple, !!st.principles.noTriple.breakLunch);
   if (on("noQuad")) for (const [t, m] of Object.entries(byTeacher)) if (!limitOf(st, t)?.runsOk) longRuns(new Set(Object.keys(m)), t, soft.noQuad, !!st.principles.noQuad.breakLunch, 4);
+  if (on("firstPeriod")) {
+    const n = st.principles.firstPeriod.n ?? 3;
+    for (const [t, m] of Object.entries(byTeacher)) {
+      const k = Object.keys(m).filter((s) => perOf(s) === 1).length;
+      if (k >= n) soft.firstPeriod.push(`${t} 1교시 주 ${k}번(${n}번 이상)`);
+    }
+  }
+  if (on("lunchJoin")) {
+    const n = st.principles.lunchJoin.n ?? 3;
+    const L = st.frame.lunchAfter;
+    for (const [t, m] of Object.entries(byTeacher)) {
+      const ds = days.filter((d) => m[`${d}${L}`] && m[`${d}${L + 1}`]);
+      if (ds.length >= n) soft.lunchJoin.push(`${t} 점심 앞뒤(${L}·${L + 1}교시) 연속 주 ${ds.length}일(${ds.join("·")}, ${n}일 이상)`);
+    }
+  }
   if (on("teacherMaxDay")) {
     const n = st.principles.teacherMaxDay.n ?? 99;
     for (const [t, m] of Object.entries(byTeacher)) {

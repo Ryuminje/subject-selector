@@ -675,6 +675,34 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   const must4 = solve({ units: only4, st: { ...qm, limits: { 을: lock4 } }, classes: cls, seed: 1, iterations: 2000 });
   assert.equal(must4.hard, 1);
   assert.equal(must4.soft, base4.soft);
+  // 1교시 N번 이상 금지·점심 앞뒤 연속 N일 이상 금지(2026-12-29): 기본 꺼짐, 꺼지면 지문에 안 들어감
+  assert.ok(!st.principles.firstPeriod.on && !st.principles.lunchJoin.on);
+  assert.equal(st.principles.firstPeriod.n, 3);
+  const { noQuad: _a, firstPeriod: _b, lunchJoin: _c, ...prePr } = st.principles; // eslint-disable-line @typescript-eslint/no-unused-vars
+  assert.equal(inputSig({ units: us, st, classes: cls }), inputSig({ units: us, st: { ...st, principles: prePr as WeeklyYearState["principles"] }, classes: cls }));
+  const pr = (k: PrincipleKey, n: number, must = false) => ({ ...st, principles: { ...st.principles, [k]: { on: true, weight: 2 as const, n, must } } });
+  // 갑: 월1(국어)·화1(진로) = 1교시 2번
+  assert.deepEqual(verify(us, pr("firstPeriod", 2), cls, slots, {}).soft.firstPeriod, ["갑 1교시 주 2번(2번 이상)"]);
+  assert.equal(verify(us, pr("firstPeriod", 3), cls, slots, {}).soft.firstPeriod.length, 0);
+  assert.ok(verify(us, pr("firstPeriod", 2, true), cls, slots, {}).hard.some((h) => h.text.includes("(반드시: 교사 1교시 수업 주 2번 이상 금지)")));
+  // 을: 월4·월5(점심 앞뒤) = 1일
+  assert.deepEqual(verify(us, pr("lunchJoin", 1), cls, slots, {}).soft.lunchJoin, ["을 점심 앞뒤(4·5교시) 연속 주 1일(월, 1일 이상)"]);
+  assert.equal(verify(us, pr("lunchJoin", 2), cls, slots, {}).soft.lunchJoin.length, 0);
+  assert.ok(verify(us, pr("lunchJoin", 1, true), cls, slots, {}).hard.some((h) => h.text.includes("(반드시: 교사 점심 앞뒤 연속 수업 주 1일 이상 금지)")));
+  // 계산기: 월1·화1에 묶인 갑 국어 2시간 → n=2면 1건, n=1이면 2건, 반드시면 hard
+  const only1 = [us[0]];
+  const lock1 = { blocked: frameSlots(st.frame).filter((x) => !["월1", "화1"].includes(x)) };
+  const solve1 = (s: WeeklyYearState) => solve({ units: only1, st: { ...s, limits: { 갑: lock1 } }, classes: cls, seed: 1, iterations: 2000 });
+  const b1 = solve1(st);
+  assert.equal(solve1(pr("firstPeriod", 2)).soft - b1.soft, principleScore(pr("firstPeriod", 2).principles.firstPeriod));
+  assert.equal(solve1(pr("firstPeriod", 1)).soft - b1.soft, 2 * principleScore(pr("firstPeriod", 1).principles.firstPeriod));
+  assert.equal(solve1(pr("firstPeriod", 3)).soft, b1.soft);
+  assert.equal(solve1(pr("firstPeriod", 2, true)).hard, 1);
+  // 계산기: 월4~월6에 묶인 을 수학 → 점심 앞뒤 1일
+  const solveL = (s: WeeklyYearState) => solve({ units: only, st: { ...s, limits: { 을: lock } }, classes: cls, seed: 1, iterations: 2000 });
+  assert.equal(solveL(pr("lunchJoin", 1)).soft - withRun.soft, principleScore(pr("lunchJoin", 1).principles.lunchJoin));
+  assert.equal(solveL(pr("lunchJoin", 2)).soft, withRun.soft);
+  assert.equal(solveL(pr("lunchJoin", 1, true)).hard, 1);
   // 학년 단위 원칙(같은 타임 하루 한 번): 하루뿐인 틀에 타임 2시간 → 반드시면 위반 1
   const one = { ...st, frame: { ...st.frame, days: ["월"], periods: { 월: 6 } } };
   const tu2: Unit[] = [{ ...tu[0], hours: 2 }];

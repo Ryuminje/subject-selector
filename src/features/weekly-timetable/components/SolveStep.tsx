@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, Play, Square, Undo2, X } from "lucide-react";
 import { saveWorkbook } from "@/lib/saveWorkbook";
 import type { WeeklyApi } from "../hooks/useWeeklyTimetable";
-import { PRINCIPLES, fixedOf, specLabel, specOf, type Grade, type NoteChoice, type Placement, type Sem } from "../types";
+import { principlesFor, fixedOf, specLabel, specOf, type Grade, type NoteChoice, type Placement, type Sem } from "../types";
 import { inputSig, solve, type SolveInput, type SolveOutput, type SolveProgress } from "../lib/solver";
 import { verify } from "../lib/verify";
 import { apinRows, exportApin } from "../lib/excel";
@@ -238,7 +238,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
   const candAt: Record<string, Candidate> = Object.fromEntries([...shown].reverse().map((c) => [c.to, c])); // 칸마다 가장 좋은 후보
   const tone = (c: Candidate) => (c.newHard.length ? "rose" : c.softDelta > 0 ? "amber" : "emerald");
   const softText = (c: Candidate) =>
-    [...PRINCIPLES, { key: "sameTime" as const, label: "교과 중복 금지" }].filter((p) => c.soft[p.key]).map((p) => `${p.label} ${c.soft[p.key]! > 0 ? "+" : ""}${c.soft[p.key]}`).join(" · ");
+    [...principlesFor(state.principles), { key: "sameTime" as const, label: "교과 중복 금지" }].filter((p) => c.soft[p.key]).map((p) => `${p.label} ${c.soft[p.key]! > 0 ? "+" : ""}${c.soft[p.key]}`).join(" · ");
   const apply = (c: Candidate) => {
     if (!res || !picked) return;
     setUndo((u) => [...u, { sem, res }]);
@@ -293,7 +293,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
             )}
             {checked.hard.length > 0 && <p className="text-xs text-stone-500 mb-3">⑤ 시수·점검에 &lsquo;불가&rsquo;가 남아 있으면 계산으로는 0이 될 수 없습니다. 그것부터 고친 뒤 다시 계산하세요.</p>}
             <div className="space-y-1">
-              {[...PRINCIPLES.filter((p) => state.principles[p.key]?.on && !state.principles[p.key].must), ...((state.sameTime ?? []).some((g) => !g.must) ? [{ key: "sameTime" as const, label: "교과 같은 시간 중복 금지(되도록)" }] : [])].map((p) => (
+              {[...principlesFor(state.principles).filter((p) => state.principles[p.key]?.on && !state.principles[p.key].must), ...((state.sameTime ?? []).some((g) => !g.must) ? [{ key: "sameTime" as const, label: "교과 같은 시간 중복 금지(되도록)" }] : [])].map((p) => (
                 <details key={p.key} className="text-sm">
                   <summary className="cursor-pointer text-stone-700">{p.label} <b className={checked.soft[p.key].length ? "text-amber-700" : "text-emerald-700"}>{checked.soft[p.key].length}</b></summary>
                   <ul className="ml-4 mt-1 text-stone-600 max-h-40 overflow-y-auto">{checked.soft[p.key].map((t, k) => <li key={k}>{t}</li>)}</ul>

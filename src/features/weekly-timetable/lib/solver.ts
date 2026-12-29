@@ -12,7 +12,7 @@
 // 2026-12-20 실제 자료로 OR-Tools CP-SAT와 비교: CP-SAT는 위반 0을 몇 초에 찾지만 원칙 줄이기가 약해(5분에 원칙 36건)
 // 담금질 2단계(원칙 6건)가 나음. CP-SAT 배치에서 출발해도 2단계 결과는 같아 쓰지 않음(경위 HISTORY.md).
 
-import { fixedAllows, fixedOf, frameSlots, limitOf, notClassVisit, principleScore, SAME_TIME_WEIGHT, sameTimeKey, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
+import { fixedAllows, fixedOf, frameSlots, LATE_PRINCIPLES, limitOf, notClassVisit, principleScore, SAME_TIME_WEIGHT, sameTimeKey, type Grade, type PrincipleKey, type Unit, type WeeklyYearState } from "../types";
 
 export const HARD = 1000;
 
@@ -82,13 +82,15 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress, best: () 
 
   // ── 원칙 가중치 ──
   const w = (k: PrincipleKey) => (st.principles[k]?.on ? principleScore(st.principles[k]) : 0);
-  const W = { triple: w("noTriple"), quad: w("noQuad"), tco: w("teacherClassOnce"), cso: w("classSubjectOnce"), timeOnce: w("timeOnce"), amPm: w("amPm"), clump: w("noClump"), maxDay: w("teacherMaxDay") };
+  const W = { triple: w("noTriple"), quad: w("noQuad"), fp: w("firstPeriod"), lj: w("lunchJoin"), tco: w("teacherClassOnce"), cso: w("classSubjectOnce"), timeOnce: w("timeOnce"), amPm: w("amPm"), clump: w("noClump"), maxDay: w("teacherMaxDay") };
   // '반드시'로 켠 원칙은 원칙 점수가 아니라 위반으로 셈
   const must = (k: PrincipleKey) => !!(st.principles[k]?.on && st.principles[k].must);
-  const M = { triple: must("noTriple"), quad: must("noQuad"), tco: must("teacherClassOnce"), cso: must("classSubjectOnce"), timeOnce: must("timeOnce"), amPm: must("amPm"), clump: must("noClump"), maxDay: must("teacherMaxDay") };
+  const M = { triple: must("noTriple"), quad: must("noQuad"), fp: must("firstPeriod"), lj: must("lunchJoin"), tco: must("teacherClassOnce"), cso: must("classSubjectOnce"), timeOnce: must("timeOnce"), amPm: must("amPm"), clump: must("noClump"), maxDay: must("teacherMaxDay") };
   const dayCap = st.principles.teacherMaxDay?.n ?? 99;
   const lunchBreak = !!st.principles.noTriple?.breakLunch;
   const lunchBreak4 = !!st.principles.noQuad?.breakLunch;
+  const fpN = st.principles.firstPeriod?.n ?? 3; // 1교시 수업이 주 fpN번째부터 1건
+  const ljN = st.principles.lunchJoin?.n ?? 3; // 점심 앞뒤 둘 다 수업한 날이 ljN일째부터 1건
 
   // ── 교사·반·과목 번호 ──
   const teacherIds = new Map<string, number>();
@@ -359,6 +361,21 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress, best: () 
       const n = runs(lunchBreak4, 4);
       if (M.quad) hard += n;
       else soft += W.quad * n;
+    }
+    if (W.fp || W.lj) {
+      let first = 0;
+      let join = 0;
+      for (let s = 0; s < S; s++) {
+        if (!cnt[s]) continue;
+        if (perOf[s] === 1) first++;
+        if (s > 0 && perOf[s] === st.frame.lunchAfter + 1 && perOf[s - 1] === st.frame.lunchAfter && dayOf[s - 1] === dayOf[s] && cnt[s - 1]) join++;
+      }
+      const nf = W.fp ? Math.max(0, first - fpN + 1) : 0;
+      const nj = W.lj ? Math.max(0, join - ljN + 1) : 0;
+      if (M.fp) hard += nf;
+      else soft += W.fp * nf;
+      if (M.lj) hard += nj;
+      else soft += W.lj * nj;
     }
     if (W.tco) {
       let n = 0;
@@ -766,9 +783,8 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress, best: () 
 
 /** 계산에 쓴 입력의 지문(입력이 바뀌었는지 보려는 것) */
 export function inputSig(inp: Pick<SolveInput, "units" | "st" | "classes">): string {
-  // 꺼진 noQuad(2026-12-29 추가)는 빼서, 그 전에 저장한 결과가 "오래됨"으로 바뀌지 않게
-  const { noQuad, ...rest } = inp.st.principles;
-  const principles = noQuad?.on ? inp.st.principles : rest;
+  // 꺼진 LATE_PRINCIPLES(나중에 생긴 원칙)는 빼서, 그 전에 저장한 결과가 "오래됨"으로 바뀌지 않게
+  const principles = Object.fromEntries(Object.entries(inp.st.principles).filter(([k, v]) => v?.on || !LATE_PRINCIPLES.includes(k as PrincipleKey)));
   const txt = JSON.stringify([inp.units.map((u) => [u.key, u.hours, u.band ?? "", u.pin?.join() ?? "", u.hourIdx?.join() ?? "", u.timeHours ?? ""]), inp.st.frame, inp.st.classFixed, inp.st.fixedSpec ?? {}, inp.st.classFixedSpec ?? {}, inp.st.fixedSubjects, inp.st.assign, inp.st.limits, principles, inp.classes, ...(inp.st.limitGroups?.length ? [inp.st.limitGroups] : []), ...(inp.st.sameTime?.length ? [{ sameTime: inp.st.sameTime }] : [])]);
   let h = 5381;
   for (let i = 0; i < txt.length; i++) h = (Math.imul(h, 33) ^ txt.charCodeAt(i)) >>> 0;

@@ -1302,9 +1302,17 @@ export function PrinciplesStep({ api }: { api: WeeklyApi }) {
           const set = (patch: Partial<typeof v>) => update((s) => ({ ...s, principles: { ...s.principles, [p.key]: { ...v, ...patch } } }));
           return (
             <li key={p.key} className="flex flex-wrap items-center gap-3 py-3">
-              <label className="flex items-center gap-2 w-72 font-medium text-stone-800">
+              <label className="flex items-center gap-2 min-w-72 font-medium text-stone-800">
                 <input type="checkbox" checked={v.on} onChange={(e) => set({ on: e.target.checked })} />
-                {p.label}
+                {p.label.includes("N") ? (
+                  <span className="flex items-center gap-1 whitespace-nowrap">
+                    {p.label.split("N")[0]}
+                    <input type="number" min={1} max={7} disabled={!v.on} className={`${numBox} disabled:opacity-40`} value={v.n ?? 3} onChange={(e) => set({ n: Math.max(1, Math.min(7, Number(e.target.value) || 3)) })} />
+                    {p.label.split("N")[1]}
+                  </span>
+                ) : (
+                  p.label
+                )}
                 {p.key === "teacherMaxDay" && (
                   <input type="number" min={1} max={10} disabled={!v.on} className={`${numBox} disabled:opacity-40`} value={v.n ?? 4} onChange={(e) => set({ n: Math.max(1, Math.min(10, Number(e.target.value) || 4)) })} />
                 )}

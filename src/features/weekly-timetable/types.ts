@@ -105,13 +105,13 @@ export function limitOf(st: Pick<WeeklyYearState, "limits" | "limitGroups">, t: 
   return { blocked: [...new Set(all.flatMap((l) => l.blocked))], ...(maxes.length ? { maxPerDay: Math.min(...maxes) } : {}), ...(all.some((l) => l.runsOk) ? { runsOk: true } : {}) };
 }
 
-export type PrincipleKey = "noTriple" | "noQuad" | "teacherMaxDay" | "teacherClassOnce" | "classSubjectOnce" | "timeOnce" | "amPm" | "noClump";
+export type PrincipleKey = "noTriple" | "noQuad" | "teacherMaxDay" | "firstPeriod" | "lunchJoin" | "teacherClassOnce" | "classSubjectOnce" | "timeOnce" | "amPm" | "noClump";
 export interface Principle {
   on: boolean;
   weight: 1 | 2 | 3; // 옛 낮음·보통·높음 — level이 없을 때만 읽음
   level?: number; // 중요도 1~10(2026-12-28~)
   must?: boolean; // 반드시 지킴(어기면 위반)
-  n?: number; // teacherMaxDay: 하루 최대 시간
+  n?: number; // teacherMaxDay: 하루 최대 시간(이만큼까지 됨). firstPeriod·lunchJoin: 주에 이 수 이상이면 셈(이름의 N)
   breakLunch?: boolean; // noTriple·noQuad: 점심에서 끊어 셈
 }
 
@@ -203,12 +203,19 @@ export const PRINCIPLES: { key: PrincipleKey; label: string; hint: string }[] = 
   { key: "noTriple", label: "교사 3시간 이상 연속 금지", hint: "" },
   { key: "noQuad", label: "교사 4시간 이상 연속 금지", hint: "3시간 원칙과 따로 정합니다(예: 3시간은 되도록, 4시간은 반드시)." },
   { key: "teacherMaxDay", label: "교사 하루 최대 시간", hint: "④에서 교사마다 따로 정한 하루 최대는 반드시 지킵니다." },
+  { key: "firstPeriod", label: "교사 1교시 수업 주 N번 이상 금지", hint: "교사마다 한 주 1교시 수업이 그 번째가 되는 때부터 1건씩 셉니다(3이면 2번까지 괜찮음)." },
+  { key: "lunchJoin", label: "교사 점심 앞뒤 연속 수업 주 N일 이상 금지", hint: "점심 바로 앞·뒤 교시(① 주간 틀의 점심 위치)를 같은 날 모두 수업한 날이 그 수가 되는 때부터 1건씩 셉니다(3이면 2일까지 괜찮음)." },
   { key: "teacherClassOnce", label: "교사가 하루에 같은 반 두 번 금지", hint: "두 과목을 같은 반에 가르쳐도 하루 한 번만 들어갑니다. 공강·진로는 세지 않습니다." },
   { key: "classSubjectOnce", label: "한 반에 같은 과목은 하루 한 번", hint: "" },
   { key: "timeOnce", label: "같은 타임은 하루 한 번", hint: "선택과목 타임(A~)이 하루에 두 번 나오지 않게 합니다." },
   { key: "amPm", label: "오전·오후 균형", hint: "타임마다 오전·오후를 섞고, 시수가 많은 과목은 오전·오후 모두에 둡니다." },
   { key: "noClump", label: "요일·교시 몰림 금지", hint: "이동수업 3시간 연속 같은 몰림을 피합니다. 반 수업을 옮길 수 없는 학년(모든 칸이 타임·고정)은 세지 않습니다." },
 ];
+
+/** 나중에 생긴 원칙(기본 꺼짐). 꺼져 있으면 결과 지문(inputSig)에서 빼서 그 전에 저장한 배치가 "오래됨"이 안 되게 */
+export const LATE_PRINCIPLES: PrincipleKey[] = ["noQuad", "firstPeriod", "lunchJoin"];
+/** 이름의 N을 그 원칙 숫자로 바꾼 원칙 목록(화면·검사 결과 문구용) */
+export const principlesFor = (pr: Partial<Record<PrincipleKey, Principle>>) => PRINCIPLES.map((p) => ({ ...p, label: p.label.replace("N", String(pr[p.key]?.n ?? 3)) }));
 
 export function defaultYearState(): WeeklyYearState {
   return {
@@ -219,7 +226,7 @@ export function defaultYearState(): WeeklyYearState {
     homeroom: {},
     abbr: {},
     limits: {},
-    principles: { ...(Object.fromEntries(PRINCIPLES.map((p) => [p.key, { on: true, weight: 2 }])) as Record<PrincipleKey, Principle>), teacherMaxDay: { on: true, weight: 2, n: 4 }, noQuad: { on: false, weight: 2 } }, // noQuad는 2026-12-29에 생겨 옛 저장 파일을 열 때 저절로 켜지지 않게 꺼 둠
+    principles: { ...(Object.fromEntries(PRINCIPLES.map((p) => [p.key, { on: true, weight: 2 }])) as Record<PrincipleKey, Principle>), teacherMaxDay: { on: true, weight: 2, n: 4 }, noQuad: { on: false, weight: 2 }, firstPeriod: { on: false, weight: 2, n: 3 }, lunchJoin: { on: false, weight: 2, n: 3 } }, // LATE_PRINCIPLES는 옛 저장 파일을 열 때 저절로 켜지지 않게 꺼 둠
     cross: {},
     excluded: [],
     extraSubjects: [],
