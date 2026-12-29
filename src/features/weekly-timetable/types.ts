@@ -105,14 +105,14 @@ export function limitOf(st: Pick<WeeklyYearState, "limits" | "limitGroups">, t: 
   return { blocked: [...new Set(all.flatMap((l) => l.blocked))], ...(maxes.length ? { maxPerDay: Math.min(...maxes) } : {}), ...(all.some((l) => l.runsOk) ? { runsOk: true } : {}) };
 }
 
-export type PrincipleKey = "noTriple" | "teacherMaxDay" | "teacherClassOnce" | "classSubjectOnce" | "timeOnce" | "amPm" | "noClump";
+export type PrincipleKey = "noTriple" | "noQuad" | "teacherMaxDay" | "teacherClassOnce" | "classSubjectOnce" | "timeOnce" | "amPm" | "noClump";
 export interface Principle {
   on: boolean;
   weight: 1 | 2 | 3; // 옛 낮음·보통·높음 — level이 없을 때만 읽음
   level?: number; // 중요도 1~10(2026-12-28~)
   must?: boolean; // 반드시 지킴(어기면 위반)
   n?: number; // teacherMaxDay: 하루 최대 시간
-  breakLunch?: boolean; // noTriple: 점심에서 끊어 셈
+  breakLunch?: boolean; // noTriple·noQuad: 점심에서 끊어 셈
 }
 
 export interface WeeklyYearState {
@@ -201,6 +201,7 @@ export const principleScore = (p?: Principle) => (levelOf(p) * 2) / 5;
 
 export const PRINCIPLES: { key: PrincipleKey; label: string; hint: string }[] = [
   { key: "noTriple", label: "교사 3시간 이상 연속 금지", hint: "" },
+  { key: "noQuad", label: "교사 4시간 이상 연속 금지", hint: "3시간 원칙과 따로 정합니다(예: 3시간은 되도록, 4시간은 반드시)." },
   { key: "teacherMaxDay", label: "교사 하루 최대 시간", hint: "④에서 교사마다 따로 정한 하루 최대는 반드시 지킵니다." },
   { key: "teacherClassOnce", label: "교사가 하루에 같은 반 두 번 금지", hint: "두 과목을 같은 반에 가르쳐도 하루 한 번만 들어갑니다. 공강·진로는 세지 않습니다." },
   { key: "classSubjectOnce", label: "한 반에 같은 과목은 하루 한 번", hint: "" },
@@ -218,7 +219,7 @@ export function defaultYearState(): WeeklyYearState {
     homeroom: {},
     abbr: {},
     limits: {},
-    principles: { ...(Object.fromEntries(PRINCIPLES.map((p) => [p.key, { on: true, weight: 2 }])) as Record<PrincipleKey, Principle>), teacherMaxDay: { on: true, weight: 2, n: 4 } },
+    principles: { ...(Object.fromEntries(PRINCIPLES.map((p) => [p.key, { on: true, weight: 2 }])) as Record<PrincipleKey, Principle>), teacherMaxDay: { on: true, weight: 2, n: 4 }, noQuad: { on: false, weight: 2 } }, // noQuad는 2026-12-29에 생겨 옛 저장 파일을 열 때 저절로 켜지지 않게 꺼 둠
     cross: {},
     excluded: [],
     extraSubjects: [],

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import type { DesignatedSubject, SelectedSubjectHours } from "../../../types";
 import type { SemesterSettings } from "../../time-allocation/types";
 import { applyFixed, buildUnits, makeExtras, parseCustomTime, parseShares, precheck, sameTimeCheck, sortForAssign, splitUnits, teacherLoads, wholeGradeElectives } from "./units";
-import { solve } from "./solver";
+import { inputSig, solve } from "./solver";
 import { verify } from "./verify";
 import { candidates, cellsFor } from "./manual";
 import { apinTeacherWorkbook, buildExport, cellText, classRowWorkbook, sheet1Workbook, shortName, timetableWorkbook, tooLong, twoRowWorkbook } from "./export";
@@ -646,6 +646,35 @@ assert.deepEqual(parseSlots("토1 월9", st.frame).bad, ["토1", "월9"]);
   const mustRun = solve({ units: only, st: { ...mustOf("noTriple"), limits: { 을: lock } }, classes: cls, seed: 1, iterations: 2000 });
   assert.equal(mustRun.hard, 1); // 월4~월6에 묶여 피할 수 없음
   assert.equal(withRun.soft - mustRun.soft, principleScore(st.principles.noTriple));
+  // 교사 4시간 이상 연속 금지(2026-12-29): 기본 꺼짐(옛 저장 파일도), 켜면 4시간부터만 셈
+  assert.equal(st.principles.noQuad.on, false);
+  assert.equal(withDefaults({ principles: { noTriple: { on: true, weight: 2 } } } as Partial<WeeklyYearState>).principles.noQuad.on, false);
+  const { noQuad: _q, ...oldPr } = st.principles; // eslint-disable-line @typescript-eslint/no-unused-vars
+  assert.equal(inputSig({ units: us, st, classes: cls }), inputSig({ units: us, st: { ...st, principles: oldPr as WeeklyYearState["principles"] }, classes: cls })); // 꺼진 noQuad는 지문에 안 들어감 → 옛 결과가 "오래됨"이 안 됨
+  const q = { ...st, principles: { ...st.principles, noQuad: { on: true, weight: 2 as const } } };
+  assert.notEqual(inputSig({ units: us, st: q, classes: cls }), inputSig({ units: us, st, classes: cls }));
+  assert.equal(verify(us, q, cls, slots, {}).soft.noQuad.length, 0); // 을 월4~월6 3시간은 안 셈
+  const us4 = [us[0], us[1], { ...us[2], hours: 4 }];
+  const s4 = { ...slots, "1|1|수학|1-1": ["월3", "월4", "월5", "월6"] };
+  const v4 = verify(us4, q, cls, s4, {});
+  assert.deepEqual(v4.soft.noQuad, ["을 월3~월6 4시간 연속"]);
+  assert.equal(v4.soft.noTriple.length, 1); // 3시간 원칙도 같이 셈
+  assert.equal(verify(us4, { ...q, principles: { ...q.principles, noQuad: { ...q.principles.noQuad, breakLunch: true } } }, cls, s4, {}).soft.noQuad.length, 0); // 월3·4 | 월5·6
+  assert.equal(verify(us4, { ...q, limits: { 을: { blocked: [], runsOk: true } } }, cls, s4, {}).soft.noQuad.length, 0); // 연강 원칙에서 빼기
+  const qm = { ...q, principles: { ...q.principles, noQuad: { on: true, weight: 2 as const, must: true } } };
+  const vq = verify(us4, qm, cls, s4, {});
+  assert.equal(vq.soft.noQuad.length, 0);
+  assert.ok(vq.hard.some((h) => h.text.includes("을 월3~월6 4시간 연속 (반드시: 교사 4시간 이상 연속 금지)")), JSON.stringify(vq.hard));
+  // 계산기: 월3~월6에 묶인 을 수학 4시간 — 4번째 시간 1건만큼
+  const only4 = [us4[2]];
+  const lock4 = { blocked: frameSlots(st.frame).filter((x) => !["월3", "월4", "월5", "월6"].includes(x)) };
+  const base4 = solve({ units: only4, st: { ...st, limits: { 을: lock4 } }, classes: cls, seed: 1, iterations: 2000 });
+  const quad4 = solve({ units: only4, st: { ...q, limits: { 을: lock4 } }, classes: cls, seed: 1, iterations: 2000 });
+  assert.equal(quad4.soft - base4.soft, principleScore(q.principles.noQuad));
+  assert.equal(solve({ units: only4, st: { ...q, limits: { 을: { ...lock4, runsOk: true } } }, classes: cls, seed: 1, iterations: 2000 }).soft, solve({ units: only4, st: { ...st, limits: { 을: { ...lock4, runsOk: true } } }, classes: cls, seed: 1, iterations: 2000 }).soft);
+  const must4 = solve({ units: only4, st: { ...qm, limits: { 을: lock4 } }, classes: cls, seed: 1, iterations: 2000 });
+  assert.equal(must4.hard, 1);
+  assert.equal(must4.soft, base4.soft);
   // 학년 단위 원칙(같은 타임 하루 한 번): 하루뿐인 틀에 타임 2시간 → 반드시면 위반 1
   const one = { ...st, frame: { ...st.frame, days: ["월"], periods: { 월: 6 } } };
   const tu2: Unit[] = [{ ...tu[0], hours: 2 }];

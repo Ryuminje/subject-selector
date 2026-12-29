@@ -82,12 +82,13 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress, best: () 
 
   // ── 원칙 가중치 ──
   const w = (k: PrincipleKey) => (st.principles[k]?.on ? principleScore(st.principles[k]) : 0);
-  const W = { triple: w("noTriple"), tco: w("teacherClassOnce"), cso: w("classSubjectOnce"), timeOnce: w("timeOnce"), amPm: w("amPm"), clump: w("noClump"), maxDay: w("teacherMaxDay") };
+  const W = { triple: w("noTriple"), quad: w("noQuad"), tco: w("teacherClassOnce"), cso: w("classSubjectOnce"), timeOnce: w("timeOnce"), amPm: w("amPm"), clump: w("noClump"), maxDay: w("teacherMaxDay") };
   // '반드시'로 켠 원칙은 원칙 점수가 아니라 위반으로 셈
   const must = (k: PrincipleKey) => !!(st.principles[k]?.on && st.principles[k].must);
-  const M = { triple: must("noTriple"), tco: must("teacherClassOnce"), cso: must("classSubjectOnce"), timeOnce: must("timeOnce"), amPm: must("amPm"), clump: must("noClump"), maxDay: must("teacherMaxDay") };
+  const M = { triple: must("noTriple"), quad: must("noQuad"), tco: must("teacherClassOnce"), cso: must("classSubjectOnce"), timeOnce: must("timeOnce"), amPm: must("amPm"), clump: must("noClump"), maxDay: must("teacherMaxDay") };
   const dayCap = st.principles.teacherMaxDay?.n ?? 99;
   const lunchBreak = !!st.principles.noTriple?.breakLunch;
+  const lunchBreak4 = !!st.principles.noQuad?.breakLunch;
 
   // ── 교사·반·과목 번호 ──
   const teacherIds = new Map<string, number>();
@@ -318,14 +319,14 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress, best: () 
   };
   let hardPart = 0;
 
-  /** cnt 기준, 같은 날 이어진 칸 중 3칸째부터 1점. breakLunch 면 점심 앞뒤는 끊어 셈 */
-  function runs(breakLunch = false): number {
+  /** cnt 기준, 같은 날 이어진 칸 중 len칸째부터 1점. breakLunch 면 점심 앞뒤는 끊어 셈 */
+  function runs(breakLunch = false, len = 3): number {
     let pen = 0;
     let run = 0;
     for (let s = 0; s < S; s++) {
       if (s > 0 && (dayOf[s] !== dayOf[s - 1] || (breakLunch && perOf[s] === st.frame.lunchAfter + 1))) run = 0;
       run = cnt[s] > 0 ? run + 1 : 0;
-      if (run >= 3) pen++;
+      if (run >= len) pen++;
     }
     return pen;
   }
@@ -353,6 +354,11 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress, best: () 
       const n = runs(lunchBreak);
       if (M.triple) hard += n;
       else soft += W.triple * n;
+    }
+    if (W.quad && !runsOk[t]) {
+      const n = runs(lunchBreak4, 4);
+      if (M.quad) hard += n;
+      else soft += W.quad * n;
     }
     if (W.tco) {
       let n = 0;
@@ -760,7 +766,10 @@ export function solve(inp: SolveInput, onProgress?: (p: SolveProgress, best: () 
 
 /** 계산에 쓴 입력의 지문(입력이 바뀌었는지 보려는 것) */
 export function inputSig(inp: Pick<SolveInput, "units" | "st" | "classes">): string {
-  const txt = JSON.stringify([inp.units.map((u) => [u.key, u.hours, u.band ?? "", u.pin?.join() ?? "", u.hourIdx?.join() ?? "", u.timeHours ?? ""]), inp.st.frame, inp.st.classFixed, inp.st.fixedSpec ?? {}, inp.st.classFixedSpec ?? {}, inp.st.fixedSubjects, inp.st.assign, inp.st.limits, inp.st.principles, inp.classes, ...(inp.st.limitGroups?.length ? [inp.st.limitGroups] : []), ...(inp.st.sameTime?.length ? [{ sameTime: inp.st.sameTime }] : [])]);
+  // 꺼진 noQuad(2026-12-29 추가)는 빼서, 그 전에 저장한 결과가 "오래됨"으로 바뀌지 않게
+  const { noQuad, ...rest } = inp.st.principles;
+  const principles = noQuad?.on ? inp.st.principles : rest;
+  const txt = JSON.stringify([inp.units.map((u) => [u.key, u.hours, u.band ?? "", u.pin?.join() ?? "", u.hourIdx?.join() ?? "", u.timeHours ?? ""]), inp.st.frame, inp.st.classFixed, inp.st.fixedSpec ?? {}, inp.st.classFixedSpec ?? {}, inp.st.fixedSubjects, inp.st.assign, inp.st.limits, principles, inp.classes, ...(inp.st.limitGroups?.length ? [inp.st.limitGroups] : []), ...(inp.st.sameTime?.length ? [{ sameTime: inp.st.sameTime }] : [])]);
   let h = 5381;
   for (let i = 0; i < txt.length; i++) h = (Math.imul(h, 33) ^ txt.charCodeAt(i)) >>> 0;
   return h.toString(36);

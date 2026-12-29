@@ -126,24 +126,25 @@ export function verify(units: Unit[], st: St, classes: Record<Grade, number>, sl
     hard.push(...out.map((t) => ({ level: "불가" as const, text: `${t} (반드시: ${label})` })));
     out.length = 0;
   };
-  const longRuns = (busy: Set<string>, who: string, out: string[], breakLunch = false) => {
+  const longRuns = (busy: Set<string>, who: string, out: string[], breakLunch = false, len = 3) => {
     for (const d of days) {
       const ds = all.filter((x) => dayOf(x) === d);
       let run: string[] = [];
       ds.forEach((s, i) => {
         if (breakLunch && perOf(s) === st.frame.lunchAfter + 1 && run.length) {
-          if (run.length >= 3) out.push(`${who} ${run[0]}~${run.at(-1)} ${run.length}시간 연속`);
+          if (run.length >= len) out.push(`${who} ${run[0]}~${run.at(-1)} ${run.length}시간 연속`);
           run = [];
         }
         if (busy.has(s)) run.push(s);
         if (!busy.has(s) || i === ds.length - 1) {
-          if (run.length >= 3) out.push(`${who} ${run[0]}~${run.at(-1)} ${run.length}시간 연속`);
+          if (run.length >= len) out.push(`${who} ${run[0]}~${run.at(-1)} ${run.length}시간 연속`);
           run = [];
         }
       });
     }
   };
   if (on("noTriple")) for (const [t, m] of Object.entries(byTeacher)) if (!limitOf(st, t)?.runsOk) longRuns(new Set(Object.keys(m)), t, soft.noTriple, !!st.principles.noTriple.breakLunch);
+  if (on("noQuad")) for (const [t, m] of Object.entries(byTeacher)) if (!limitOf(st, t)?.runsOk) longRuns(new Set(Object.keys(m)), t, soft.noQuad, !!st.principles.noQuad.breakLunch, 4);
   if (on("teacherMaxDay")) {
     const n = st.principles.teacherMaxDay.n ?? 99;
     for (const [t, m] of Object.entries(byTeacher)) {

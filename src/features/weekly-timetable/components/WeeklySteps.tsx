@@ -1107,13 +1107,13 @@ function GroupCard({ api }: { api: WeeklyApi }) {
   );
 }
 
-/** ④ '연강 원칙에서 빼기' 체크: 일부러 몇 칸에 몰아 둔 교사는 3시간 이상 연속을 원칙 어긋남으로 세지 않음 */
+/** ④ '연강 원칙에서 빼기' 체크: 일부러 몇 칸에 몰아 둔 교사는 3·4시간 이상 연속을 원칙 어긋남으로 세지 않음 */
 function RunsOkBox({ on, set, viaGroup, group }: { on: boolean; set: (v: boolean) => void; viaGroup?: boolean; group?: boolean }) {
   return (
-    <label className="flex items-center gap-2 mt-2 text-sm text-stone-700" title="6단계 원칙 '교사 3시간 이상 연속 금지'를 이 교사에게는 세지 않습니다">
+    <label className="flex items-center gap-2 mt-2 text-sm text-stone-700" title="6단계 원칙 '교사 3시간 이상 연속 금지'·'교사 4시간 이상 연속 금지'를 이 교사에게는 세지 않습니다">
       <input type="checkbox" checked={on || !!viaGroup} disabled={viaGroup} onChange={(e) => set(e.target.checked)} />
       연강 원칙에서 빼기{group ? "(묶음 교사 모두)" : ""}
-      <span className="text-xs text-stone-500">— 일부러 몰아 둔 시간이라 3시간 이상 연속을 원칙 어긋남으로 세지 않음{viaGroup ? " (묶음에서 켬)" : ""}</span>
+      <span className="text-xs text-stone-500">— 일부러 몰아 둔 시간이라 3·4시간 이상 연속을 원칙 어긋남으로 세지 않음{viaGroup ? " (묶음에서 켬)" : ""}</span>
     </label>
   );
 }
@@ -1319,7 +1319,7 @@ export function PrinciplesStep({ api }: { api: WeeklyApi }) {
                   반드시
                 </button>
               </div>
-              {p.key === "noTriple" && (
+              {(p.key === "noTriple" || p.key === "noQuad") && (
                 <label className="flex items-center gap-1.5 text-sm text-stone-600">
                   <input type="checkbox" disabled={!v.on} checked={!!v.breakLunch} onChange={(e) => set({ breakLunch: e.target.checked })} />
                   점심시간에서 끊어 셈({state.frame.lunchAfter}교시와 {state.frame.lunchAfter + 1}교시는 이어지지 않은 것으로)
