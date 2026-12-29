@@ -350,7 +350,7 @@ export function SolveStep({ api }: { api: WeeklyApi }) {
               )}
             </div>
             <div className="flex flex-col-reverse lg:flex-row gap-3">
-            <table className="flex-1 min-w-0 text-sm border-collapse table-fixed">
+            <table className="flex-1 min-w-0 w-full text-sm border-collapse table-fixed">
               <thead>
                 <tr><th className="w-10" />{frame.days.map((d) => <th key={d} className="py-1 text-stone-600">{d}</th>)}</tr>
               </thead>
